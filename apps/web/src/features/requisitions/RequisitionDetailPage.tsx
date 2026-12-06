@@ -265,7 +265,7 @@ export function RequisitionDetailPage(): React.JSX.Element {
                 <div className="rounded-md border border-accent/20 bg-accent/5 p-3 text-xs text-fg">
                   <div className="flex items-center gap-1.5 font-semibold text-accent">
                     <Icon icon={Sparkles} size="xs" />
-                    <span>Next milestone: Scorecard approval</span>
+                    <span>Next step: Scorecard approval</span>
                   </div>
                   <p className="mt-1 text-fg-muted">
                     Before this requisition can be opened, an approved scorecard must be generated
@@ -293,7 +293,7 @@ export function RequisitionDetailPage(): React.JSX.Element {
                   </div>
                 </div>
               ) : requisition.status === 'OPEN' ? (
-                <div className="rounded-md border border-success-subtle bg-success-subtle/20 p-3 text-xs text-fg">
+                <div className="rounded-md border border-success-border bg-success-soft p-3 text-xs text-fg">
                   <div className="flex items-center gap-1.5 font-semibold text-success">
                     <Icon icon={CheckCircle2} size="xs" />
                     <span>Active screening in progress</span>
@@ -303,7 +303,7 @@ export function RequisitionDetailPage(): React.JSX.Element {
                   </p>
                 </div>
               ) : requisition.status === 'PAUSED' ? (
-                <div className="rounded-md border border-warning-subtle bg-warning-subtle/20 p-3 text-xs text-fg">
+                <div className="rounded-md border border-warning-border bg-warning-soft p-3 text-xs text-fg">
                   <div className="flex items-center gap-1.5 font-semibold text-warning">
                     <Icon icon={AlertCircle} size="xs" />
                     <span>Screening paused</span>

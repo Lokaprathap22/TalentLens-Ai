@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
+import { Link } from 'react-router';
 
 import { useAuth } from '../../app/auth.js';
 import { useWorkspace } from '../../app/workspace.js';
@@ -89,7 +90,7 @@ export function InterviewsPage(): React.JSX.Element {
 
   // Sign out for client hiring manager top bar
   const handleSignOut = (): void => {
-    void logout().catch(() => {});
+    void logout().catch(() => { });
   };
 
   // Actions
@@ -131,12 +132,13 @@ export function InterviewsPage(): React.JSX.Element {
 
   const onConfirmReject = useCallback(async (): Promise<void> => {
     if (!rejectItem) return;
-    if (!rejectReason.trim()) {
-      setRejectError('Please provide a reason for declining.');
+    const trimmed = rejectReason.trim();
+    if (trimmed.length < 3) {
+      setRejectError('Please provide a reason of at least 3 characters.');
       return;
     }
     setRejectError(null);
-    const ok = await handleReject(rejectItem, rejectReason.trim());
+    const ok = await handleReject(rejectItem, trimmed);
     if (ok) {
       closeRejectModal();
     }
@@ -435,34 +437,40 @@ export function InterviewsPage(): React.JSX.Element {
                 className="flex flex-wrap items-center gap-1 sm:gap-2"
                 aria-label="Client Portal Sections"
               >
-                <a
-                  href="/dashboard"
+                <Link
+                  to="/dashboard"
                   className="rounded-md px-3 py-1.5 text-xs font-medium text-fg-muted hover:bg-surface-muted hover:text-fg"
                 >
                   Dashboard
-                </a>
-                <a
-                  href="/client-portal"
+                </Link>
+                <Link
+                  to="/client-portal"
                   className="rounded-md px-3 py-1.5 text-xs font-medium text-fg-muted hover:bg-surface-muted hover:text-fg"
                 >
                   Submissions
-                </a>
-                <a
-                  href="/interviews"
+                </Link>
+                <Link
+                  to="/interviews"
                   aria-current="page"
                   className="rounded-md bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent-fg"
                 >
                   Interviews
-                </a>
+                </Link>
+                <Link
+                  to="/settings"
+                  className="rounded-md px-3 py-1.5 text-xs font-medium text-fg-muted hover:bg-surface-muted hover:text-fg"
+                >
+                  Settings
+                </Link>
               </nav>
             </div>
 
             {/* Profile & Sign out */}
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-3">
               <div className="hidden md:flex items-center gap-2 text-right">
-                <Avatar name={user.email} size="sm" />
+                <Avatar name={user.name || user.email} size="sm" />
                 <div>
-                  <p className="text-xs font-medium text-fg">{user.email}</p>
+                  <p className="text-xs font-medium text-fg">{user.name || user.email}</p>
                   <p className="text-2xs text-fg-subtle">Hiring Manager</p>
                 </div>
               </div>
@@ -481,7 +489,8 @@ export function InterviewsPage(): React.JSX.Element {
       ) : null}
 
       {/* Main Workspace Area */}
-      <main
+      <div
+        role={isClient ? 'main' : undefined}
         className={
           isClient
             ? 'mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8 space-y-6'
@@ -605,10 +614,11 @@ export function InterviewsPage(): React.JSX.Element {
                 <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-fg-subtle" />
                 <input
                   type="text"
+                  aria-label="Search interviews by candidate code, position, or client"
                   value={filter.search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search by code, position, client…"
-                  className="w-full rounded-md border border-border bg-surface pl-8 pr-3 py-1.5 text-xs text-fg placeholder:text-fg-subtle focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent"
+                  className="w-full rounded-md border border-border bg-surface pl-8 pr-3 py-1.5 text-xs text-fg placeholder:text-fg-subtle focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus"
                 />
               </div>
             </div>
@@ -778,12 +788,14 @@ export function InterviewsPage(): React.JSX.Element {
             )}
           </CardBody>
         </Card>
-      </main>
+      </div>
 
       {/* Decline Interview Dialog */}
       <Dialog
         open={rejectItem !== null}
-        onClose={closeRejectModal}
+        onClose={() => {
+          if (!isActing) closeRejectModal();
+        }}
         title="Decline Interview Proposal"
         description="Please provide a reason for declining this proposed interview window so the counterpart can coordinate alternative times."
         size="md"
@@ -793,11 +805,10 @@ export function InterviewsPage(): React.JSX.Element {
               Cancel
             </Button>
             <Button
-              variant="primary"
+              variant="danger"
               size="sm"
               loading={isActing}
               onClick={() => void onConfirmReject()}
-              className="bg-danger hover:bg-danger-hover text-white border-transparent"
             >
               Confirm Decline
             </Button>
@@ -832,7 +843,9 @@ export function InterviewsPage(): React.JSX.Element {
       {/* Counter-Propose Alternative Window Dialog (Recruiter) */}
       <Dialog
         open={rescheduleItem !== null}
-        onClose={closeRescheduleModal}
+        onClose={() => {
+          if (!isActing) closeRescheduleModal();
+        }}
         title="Propose Alternative Interview Window"
         description="Propose a new date, time, and format for this candidate interview."
         size="md"

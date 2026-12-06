@@ -66,7 +66,7 @@ describe('ConsentDeletionPage', () => {
       render(<ConsentDeletionPage />);
 
       fireEvent.change(screen.getByLabelText(/candidate email/i), {
-        target: { value: 'invalid-email' },
+        target: { value: 'rejected@example.com' },
       });
 
       fireEvent.click(screen.getByRole('button', { name: /send deletion verification link/i }));

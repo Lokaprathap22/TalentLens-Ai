@@ -306,10 +306,15 @@ async function parseErrorResponse(response: Response): Promise<ApiError> {
       const parsed: unknown = JSON.parse(rawText);
       if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
         const record = parsed as Record<string, unknown>;
-        const code =
+        const specificCode =
+          typeof record['code'] === 'string' && record['code'].trim().length > 0
+            ? record['code'].trim()
+            : null;
+        const errorField =
           typeof record['error'] === 'string' && record['error'].trim().length > 0
             ? record['error'].trim()
-            : defaultCodeForStatus(status);
+            : null;
+        const code = specificCode ?? errorField ?? defaultCodeForStatus(status);
         const message = resolveSafeErrorMessage(status, code, record['message']);
         const details = record['details'];
 

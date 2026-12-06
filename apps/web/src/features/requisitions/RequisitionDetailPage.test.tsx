@@ -86,7 +86,7 @@ describe('RequisitionDetailPage UI & Workflows (M9.3 Step 3)', () => {
 
     expect(screen.getAllByText(/Apex Fintech/).length).toBeGreaterThan(0);
     expect(screen.getByText(REQ_DRAFT.jdText)).toBeInTheDocument();
-    expect(screen.getByText(/Next milestone: Scorecard approval/i)).toBeInTheDocument();
+    expect(screen.getByText(/Next step: Scorecard approval/i)).toBeInTheDocument();
 
     // Badges & Actions
     expect(screen.getAllByText('Draft').length).toBeGreaterThan(0);
@@ -207,7 +207,7 @@ describe('RequisitionDetailPage UI & Workflows (M9.3 Step 3)', () => {
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
 
     // Still DRAFT
-    expect(screen.getByText(/Next milestone: Scorecard approval/i)).toBeInTheDocument();
+    expect(screen.getByText(/Next step: Scorecard approval/i)).toBeInTheDocument();
   });
 
   it('7. in OPEN status, hides "Edit draft" button and shows active screening message', async () => {

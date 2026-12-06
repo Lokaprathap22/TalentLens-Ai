@@ -156,7 +156,7 @@ function RequisitionStatusDialogContent({
         {submitError ? (
           <div
             role="alert"
-            className="flex items-start gap-2.5 rounded-md border border-danger-subtle bg-danger-subtle/30 p-3 text-sm text-danger"
+            className="flex items-start gap-2.5 rounded-md border border-danger-border bg-danger-soft p-3 text-sm text-danger"
           >
             <Icon icon={AlertCircle} size="sm" className="mt-0.5 shrink-0" />
             <div className="flex-1">
@@ -229,7 +229,7 @@ function RequisitionStatusDialogContent({
         )}
 
         {currentTransitionDetails?.isDestructive ? (
-          <div className="flex items-start gap-2 rounded-md border border-warning-subtle bg-warning-subtle/20 p-2.5 text-xs text-warning">
+          <div className="flex items-start gap-2 rounded-md border border-warning-border bg-warning-soft p-2.5 text-xs text-warning">
             <Icon icon={AlertTriangle} size="xs" className="mt-0.5 shrink-0" />
             <span>
               This is a permanent state change. Once closed, you will not be able to edit or reopen

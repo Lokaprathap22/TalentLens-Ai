@@ -28,7 +28,7 @@ export function SearchField({
   const inputRef = useRef<HTMLInputElement>(null);
 
   return (
-    <div role="search" className={cn('relative', className)}>
+    <div role="search" aria-label={label} className={cn('relative', className)}>
       <span className="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-fg-subtle">
         <Icon icon={Search} size="md" />
       </span>
@@ -55,7 +55,7 @@ export function SearchField({
             onValueChange('');
             inputRef.current?.focus();
           }}
-          className="absolute inset-y-0 right-1.5 my-auto flex size-5 items-center justify-center rounded-sm text-fg-subtle hover:bg-surface-sunken hover:text-fg"
+          className="absolute inset-y-0 right-1 my-auto flex size-6 items-center justify-center rounded-sm text-fg-subtle hover:bg-surface-sunken hover:text-fg"
         >
           <Icon icon={X} size="sm" />
         </button>

@@ -42,7 +42,7 @@ export function ScorecardApprovalDialog({
           </div>
         ) : null}
 
-        <div className="rounded-lg border border-warning/30 bg-warning/10 p-4 text-xs text-warning-content space-y-2">
+        <div className="rounded-lg border border-warning-border bg-warning-soft p-4 text-xs text-fg space-y-2">
           <div className="flex items-center gap-2 font-semibold text-warning">
             <Icon icon={ShieldAlert} size="sm" />
             <span>Permanent Version Immutability Notice</span>

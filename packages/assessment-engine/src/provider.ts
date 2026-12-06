@@ -218,7 +218,7 @@ Requirements:
 1. Provide exact, verbatim quotations from the resume as evidence in evidenceQuotes.
 2. If evidence is missing, set status to NOT_FOUND and score to null.
 3. If evidence is conflicting or contradictory, set status to UNCERTAIN and score to null.
-4. If evidence is found, set status to MATCH or PARTIAL and provide a normalized score between 0.0 and 1.0.
+4. If evidence is found, set status to MATCH or PARTIAL and provide a numeric score within that criterion's specified [minScore, maxScore] scale (default 0.0 to 1.0 when unspecified).
 5. Do not invent or assume qualifications not grounded in the resume text.
 6. Return output strictly in valid JSON matching the schema: {"criteria": [{"criterionId": string, "status": "MATCH"|"PARTIAL"|"NOT_FOUND"|"UNCERTAIN", "score": number|null, "explanation": string, "evidenceQuotes": string[]}]}`;
 

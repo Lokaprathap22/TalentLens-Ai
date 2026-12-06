@@ -52,6 +52,15 @@ export function createAuthRouter(dependencies: AuthRouterDependencies): Router {
       legacyHeaders: false,
       message: { error: 'too_many_requests' },
     });
+  const recoveryRateLimiter =
+    dependencies.loginRateLimiter ??
+    rateLimit({
+      windowMs: 15 * 60 * 1000,
+      limit: 10,
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: { error: 'too_many_requests' },
+    });
   const cookieOptions = { secure: dependencies.isProduction };
 
   router.post(
@@ -92,7 +101,7 @@ export function createAuthRouter(dependencies: AuthRouterDependencies): Router {
 
   router.post(
     '/activate',
-    loginRateLimiter,
+    recoveryRateLimiter,
     sameOrigin,
     express.json({ limit: '20kb', type: 'application/json' }),
     async (request, response) => {
@@ -178,7 +187,7 @@ export function createAuthRouter(dependencies: AuthRouterDependencies): Router {
 
   router.post(
     '/password/reset/request',
-    loginRateLimiter,
+    recoveryRateLimiter,
     sameOrigin,
     express.json({ limit: '20kb', type: 'application/json' }),
     async (request, response) => {
@@ -212,7 +221,7 @@ export function createAuthRouter(dependencies: AuthRouterDependencies): Router {
 
   router.post(
     '/password/reset/confirm',
-    loginRateLimiter,
+    recoveryRateLimiter,
     sameOrigin,
     express.json({ limit: '20kb', type: 'application/json' }),
     async (request, response) => {

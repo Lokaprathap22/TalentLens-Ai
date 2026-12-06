@@ -226,14 +226,14 @@ export function RoleWorkspaceNoticePage({ role }: RoleWorkspaceNoticePageProps):
 
             <h1 className="mt-4 text-xl font-semibold tracking-tight text-fg">
               {isClientRole
-                ? 'Client Hiring Manager portal arriving in an upcoming milestone'
-                : 'Delivery Head workspace arriving in an upcoming milestone'}
+                ? 'Client Hiring Manager Workspace'
+                : 'Delivery Head Oversight Workspace'}
             </h1>
 
             <p className="mt-2 text-sm leading-relaxed text-fg-muted">
               {isClientRole
-                ? 'Your account is authenticated for client-side candidate review, structured interview feedback, and interview scheduling. The dedicated client portal UI is not yet enabled in this build, and recruiter-only modules are restricted for your role.'
-                : 'Your account is authenticated with Delivery Head role permissions. Recruiter operational screens are restricted by role policy, and the delivery oversight workspace will be enabled in a future milestone.'}
+                ? 'Your account is authenticated for client-side candidate review, structured feedback, and interview scheduling. Recruiter-only modules are restricted for your role.'
+                : 'Your account is authenticated with Delivery Head role permissions. Recruiter operational screens are restricted by role policy, and a dedicated delivery overview workspace is not yet enabled for this deployment.'}
             </p>
 
             <dl className="mt-6 grid grid-cols-1 gap-3 rounded-lg border border-border bg-surface-muted/60 p-4 text-xs sm:grid-cols-3">

@@ -1085,6 +1085,7 @@ export class WorkerJobProcessor {
     if (
       !(await this.ensureCandidateActiveBeforeWork(claimed.id, leaseToken, {
         resumeDocId: resumeDoc.id,
+        batchId: claimed.batchId,
         organizationId: resumeDoc.organizationId,
       }))
     ) {
@@ -1519,6 +1520,7 @@ export class WorkerJobProcessor {
       !(await this.ensureCandidateActiveBeforeWork(claimed.id, leaseToken, {
         candidateId,
         resumeDocId: resumeDoc.id,
+        batchId: claimed.batchId,
         organizationId: resumeDoc.organizationId,
       }))
     ) {
@@ -1750,6 +1752,7 @@ export class WorkerJobProcessor {
       !(await this.ensureCandidateActiveBeforeWork(claimed.id, leaseToken, {
         candidateId: resumeDoc.candidateId,
         resumeDocId: resumeDoc.id,
+        batchId: claimed.batchId,
         organizationId: resumeDoc.organizationId,
       }))
     ) {
@@ -1911,6 +1914,7 @@ export class WorkerJobProcessor {
       !(await this.ensureCandidateActiveBeforeWork(claimed.id, leaseToken, {
         candidateId: targetCandidateId,
         resumeDocId: resumeDoc.id,
+        batchId: claimed.batchId,
         organizationId: resumeDoc.organizationId,
       }))
     ) {
@@ -2078,6 +2082,28 @@ export class WorkerJobProcessor {
         completedAt: new Date().toISOString(),
       };
 
+      // Delete prior child assessments/snippets BEFORE updating CandidateAssessment so changing
+      // documentExtractionId/assessmentTextId on re-extraction never violates the composite FK.
+      const existingAssessment =
+        typeof tx.candidateAssessment.findUnique === 'function'
+          ? await tx.candidateAssessment.findUnique({
+              where: {
+                requisitionId_candidateId_resumeDocumentId_scorecardVersionId: {
+                  requisitionId: claimed.batch!.requisitionId,
+                  candidateId: stillConsented.candidateId,
+                  resumeDocumentId: resumeDoc.id,
+                  scorecardVersionId: scorecard.id,
+                },
+              },
+              select: { id: true },
+            })
+          : null;
+
+      if (existingAssessment) {
+        await tx.evidenceSnippet.deleteMany({ where: { assessmentId: existingAssessment.id } });
+        await tx.criterionAssessment.deleteMany({ where: { assessmentId: existingAssessment.id } });
+      }
+
       const candidateAssessment = await tx.candidateAssessment.upsert({
         where: {
           requisitionId_candidateId_resumeDocumentId_scorecardVersionId: {
@@ -2103,6 +2129,8 @@ export class WorkerJobProcessor {
           modelMetadataJson: metadata as unknown as Prisma.InputJsonValue,
         },
         update: {
+          documentExtractionId: extraction.id,
+          assessmentTextId: assessmentText.id,
           score: summary.score !== null ? new Prisma.Decimal(summary.score) : null,
           coverage: new Prisma.Decimal(summary.coverage),
           status: summary.status,
@@ -2112,8 +2140,10 @@ export class WorkerJobProcessor {
         },
       });
 
-      await tx.evidenceSnippet.deleteMany({ where: { assessmentId: candidateAssessment.id } });
-      await tx.criterionAssessment.deleteMany({ where: { assessmentId: candidateAssessment.id } });
+      if (!existingAssessment) {
+        await tx.evidenceSnippet.deleteMany({ where: { assessmentId: candidateAssessment.id } });
+        await tx.criterionAssessment.deleteMany({ where: { assessmentId: candidateAssessment.id } });
+      }
 
       for (const crit of summary.criterionResults) {
         const criterionAssessmentId = randomUUID();
@@ -2361,13 +2391,24 @@ export function extractProfileFromText(text: string): {
   const seenSkillNames = new Set<string>();
 
   for (const skill of COMMON_SKILLS) {
-    const regex = new RegExp(`\\b${skill.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+    const escapedSkill = skill.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // Use lookaround boundaries so symbols like C++ and C# match cleanly before whitespace/punctuation
+    const regex = new RegExp(`(?<![A-Za-z0-9_])${escapedSkill}(?![A-Za-z0-9_])`, 'i');
     const m = regex.exec(text);
     if (m && !seenSkillNames.has(skill.toLowerCase())) {
       seenSkillNames.add(skill.toLowerCase());
       const start = Math.max(0, m.index - 20);
       const end = Math.min(text.length, m.index + m[0].length + 20);
-      const snippet = text.slice(start, end).replace(/\s+/g, ' ').trim();
+      const snippet = text
+        .slice(start, end)
+        .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[redacted-email]')
+        .replace(
+          /(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)|\d{2,4})[\s.-]?\d{3,4}[\s.-]?\d{3,4}/g,
+          '[redacted-phone]',
+        )
+        .replace(/https?:\/\/\S+/gi, '[redacted-url]')
+        .replace(/\s+/g, ' ')
+        .trim();
       foundSkills.push({
         name: skill,
         evidenceQuote: snippet,

@@ -50,6 +50,8 @@ export function ScorecardsPage(): React.JSX.Element {
     approvedScorecard,
   } = useScorecards(requisitionId);
 
+  const [reqReloadTick, setReqReloadTick] = useState(0);
+
   useEffect(() => {
     let cancelled = false;
     async function loadReq() {
@@ -71,7 +73,7 @@ export function ScorecardsPage(): React.JSX.Element {
     return () => {
       cancelled = true;
     };
-  }, [requisitionId]);
+  }, [requisitionId, reqReloadTick]);
 
   const columns: Column<ScorecardRecord>[] = useMemo(
     () => [
@@ -203,7 +205,10 @@ export function ScorecardsPage(): React.JSX.Element {
           <ErrorState
             title="Unable to load scorecards"
             description={initialError}
-            onRetry={() => void reloadScorecards()}
+            onRetry={() => {
+              setReqReloadTick((t) => t + 1);
+              void reloadScorecards();
+            }}
           />
         </Card>
       ) : (
@@ -297,7 +302,7 @@ export function ScorecardsPage(): React.JSX.Element {
       )}
 
       {/* Creation Modal */}
-      {requisition ? (
+      {requisition && isCreateOpen ? (
         <ScorecardCreationDialog
           open={isCreateOpen}
           onClose={() => setIsCreateOpen(false)}

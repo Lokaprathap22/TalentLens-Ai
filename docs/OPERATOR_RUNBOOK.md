@@ -255,13 +255,56 @@ Database schema changes must NEVER run automatically on every API or Worker repl
 4. **Candidate Deletion Reconciliation & Worker Shutdown**:
    - If object storage returns a transient error (e.g. HTTP 503) during candidate self-deletion confirmation, the API durably sets `Candidate.recordStatus = 'DELETION_PENDING'`, cancels active jobs, erases `email_outbox`, marks the `DeletionRequest` `PARTIALLY_BLOCKED`, and returns HTTP `202` (`status: 'PENDING_RETRY'`). The background worker (`WorkerDeletionReconciler`) automatically retries `REQUESTED` / `PARTIALLY_BLOCKED` / stale `PROCESSING` requests idempotently until S3 and DB erasure complete.
    - On `SIGTERM` / `SIGINT`, `apps/worker` stops acquiring new jobs/emails/deletions immediately and drains the single in-flight operation for up to `WORKER_SHUTDOWN_GRACE_MS` (default `25000` ms) before disconnecting PostgreSQL.
-5. **Production-Only Operational Changes Requiring Explicit Approval (Not Yet Applied on OCI)**:
-   - **Server-only `docker-compose.oci.yml` forwarding:** Add `EMAIL_OUTBOX_ACTIVE_KEY_ID`, `EMAIL_OUTBOX_PREVIOUS_KEYS`, `SMTP_SECURE`, and `SMTP_REQUIRE_TLS` to both `api` and `worker` services before deploying this release or performing key rotation on OCI.
-   - **Scheduled Daily OCI Backups & Off-Host Replication:** The OCI VM currently contains only manual/release backups from November 9–10, 2026 (`root:root`, mode `700`/`600` in `/var/backups/talentlens`). Disaster recovery is NOT fully operational until an approved daily root `systemd` timer or cron job runs `sudo bash ./scripts/backup.sh --compose-file docker-compose.oci.yml --env-file ../.env.candidate --project-name talentlens --format custom`, encrypts and replicates verified `.dump` + `.sha256` pairs to a private off-host OCI Object Storage bucket, and alerts operators on backup failure or backup age > 24h.
+5. **Production Backup & Monitoring Automation (OCI)**:
+   - **Standalone `docker-compose.oci.yml`:** Forwards `EMAIL_OUTBOX_ACTIVE_KEY_ID`, `EMAIL_OUTBOX_PREVIOUS_KEYS`, `SMTP_SECURE`, `SMTP_REQUIRE_TLS`, `GEMINI_FALLBACK_MODEL`, `WORKER_SHUTDOWN_GRACE_MS`, and graceful stop windows (`30s` API / `35s` worker).
+   - **Active Host Timers on OCI:** Daily PostgreSQL custom backup timer (`talentlens-backup.timer`, `02:15 UTC`, `--format custom --retention-days 14`) and 15-minute operational health/backup-age/dead-letter monitor (`talentlens-monitor.timer` -> `/usr/local/sbin/talentlens-monitor.sh`).
+   - **Pending Off-Host Encrypted Backup Replication:** Off-host replication remains a separate operational prerequisite requiring a dedicated private OCI Object Storage backup bucket and least-privilege write-only credentials (never reuse the candidate resume `S3_BUCKET`).
 
 ---
 
-## 9. Deployment Topology & Scaling Limitations
+## 9. Reviewer & Account Access Recovery
+
+- **Self-Service Password Reset (Active Accounts, Including Revoked Passwords):**
+  1. Navigate to `<APP_ORIGIN>/reset-password` (or `/forgot-password`, which redirects to `/reset-password`).
+  2. Enter the exact **Organization Name** and **Work Email** and submit (`POST /api/v1/auth/password/reset/request`, anti-enumeration protected).
+  3. Open the single-use email link (`<APP_ORIGIN>/reset-password#token=<token>`, 1-hour TTL) and set a new strong password (8–128 characters, hashed with Argon2id).
+  4. Submitting calls `POST /api/v1/auth/password/reset/confirm`, atomically consumes the token, invalidates sibling reset tokens, revokes all prior sessions, and allows immediate sign-in at `/login` with the original user ID, role, and data intact.
+  - This workflow works for any `ACTIVE` account, including accounts whose `password_hash` was deliberately cleared (`NULL`) during credential revocation. Never restore previously exposed passwords.
+- **Expired `INVITED` Account Activation Links:**
+  - Activation tokens (`user_security_tokens.type = 'ACTIVATION'`) expire after 48 hours and are single-use.
+  - For invited **Client Hiring Managers**, a recruiter can re-invite the member from `/clients/:clientId`.
+  - For the initial **Recruiter** account (where `bootstrap.js` rejects an already-existing organization), an operator must explicitly verify identity and issue a new `ACTIVATION` token (SHA-256 hashed in `user_security_tokens`, 48h TTL) for the existing `INVITED` user without creating duplicate accounts or altering roles.
+
+---
+
+## 10. Reverse Proxy TLS & HSTS Hardening Recommendation
+
+- On OCI, host-managed Caddy (`/etc/caddy/Caddyfile`) currently proxies `talentlens-ai.duckdns.org` to `127.0.0.1:8080` without an explicit `Strict-Transport-Security` header.
+- **Recommended HSTS Addition (After Confirming HTTPS-Only Access):**
+  ```caddyfile
+  talentlens-ai.duckdns.org {
+      header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+      reverse_proxy 127.0.0.1:8080
+  }
+  ```
+- **Preload Warning:** Avoid adding `; preload` (as in `scripts/setup-caddy.sh`) on shared or dynamic DNS domains unless you intentionally commit every subdomain to permanent HTTPS for 2+ years, as browser HSTS preload lists are difficult to reverse.
+
+---
+
+## 11. Operational Troubleshooting Guide
+
+| Symptom | Likely Cause | Diagnostic / Resolution |
+| :--- | :--- | :--- |
+| **ClamAV unhealthy during cold start** | Virus database load takes up to 3–5 minutes on first boot or constrained RAM | Check `sudo docker logs talentlens-clamav`; confirm `start_period: 300s` and host available RAM (`free -h`). Uploads fail closed until `clamd` returns `PONG`. |
+| **Worker unhealthy / stale heartbeat** | Worker stopped or blocked past `WORKER_HEARTBEAT_MAX_AGE_MS` (`45s`) | Run `sudo docker exec talentlens-worker node apps/worker/dist/healthcheck.js` and inspect `sudo docker logs --tail 50 talentlens-worker`. |
+| **Resume job stuck in `HELD_FOR_AUTHORIZATION`** | Candidate has not yet accepted requisition-scoped `HIRING_USE` consent | Expected privacy behavior; once candidate accepts `/consent#token=...`, processing resumes automatically. |
+| **JD extraction slow or returning 504** | Primary Gemini timeout/429 failing over to Groq | Inspect API logs for sanitized failover warnings (`AI_PROVIDER_ORDER=gemini,groq`); Nginx `proxy_read_timeout` is `210s` to accommodate bounded failover. |
+| **SMTP delivery failures / `PERMANENTLY_REJECTED`** | Invalid SMTP credentials, unverified TLS cert (`SMTP_REQUIRE_TLS=true`), or unapproved sender address | Inspect `email_outbox` (`status`, `last_error_code`, sanitized `last_error`) without logging payloads; verify OCI Email Delivery approved sender and port `587` STARTTLS. |
+| **HTTP `403 request_not_allowed` on mutations** | `APP_ORIGIN` mismatch, missing/stale CSRF token, or untrusted proxy IP | Confirm `APP_ORIGIN` matches exact public HTTPS origin (no trailing slash) and `TRUSTED_PROXY_IPS` covers Caddy/Nginx proxy hops. |
+
+---
+
+## 12. Deployment Topology & Scaling Limitations
 
 > [!WARNING]
 > **RATE LIMITING DEPLOYMENT CONTRACT (Single-Instance API Constraint)**

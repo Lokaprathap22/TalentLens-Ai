@@ -167,6 +167,31 @@ describe('ResetPasswordPage', () => {
         /This password reset link is invalid, expired, or has already been used/i,
       );
     });
+    expect(screen.getByRole('button', { name: /Request a new reset link/i })).toBeInTheDocument();
+  });
+
+  it('handles same-tab hashchange to #token=... and scrubs history immediately', async () => {
+    const replaceStateSpy = vi.spyOn(window.history, 'replaceState');
+
+    render(
+      <MemoryRouter initialEntries={['/reset-password']}>
+        <Routes>
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('heading', { name: /Reset your password/i })).toBeInTheDocument();
+
+    window.location.hash = '#token=same-tab-fragment-token-999';
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Set new password/i })).toBeInTheDocument();
+    });
+    expect(replaceStateSpy).toHaveBeenCalled();
+
+    window.location.hash = '';
   });
 
   it('extracts reset token from URL fragment #token=... and sanitizes history immediately', async () => {

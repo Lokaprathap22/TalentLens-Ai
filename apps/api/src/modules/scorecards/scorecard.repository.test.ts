@@ -348,7 +348,10 @@ describe('scorecard repository — queries and transactions', () => {
         where: { id: 'criterion-a', scorecardVersionId: 'scorecard-a' },
         data: expect.objectContaining({
           key: 'skill-1',
-          ruleJson: { description: 'updated description', evidence: { keep: true } },
+          ruleJson: {
+            description: 'updated description',
+            evidence: { keep: true, verificationStatus: 'UNVERIFIED' },
+          },
         }),
       }),
     );

@@ -202,11 +202,10 @@ export function InterviewProposalModal({
             <button
               type="button"
               onClick={() => setFormat('VIDEO')}
-              className={`flex items-center justify-center gap-1.5 rounded-md border p-2 text-xs font-medium transition-all ${
-                format === 'VIDEO'
-                  ? 'border-accent bg-accent/15 text-accent font-semibold ring-1 ring-accent'
-                  : 'border-border bg-surface text-fg-subtle hover:text-fg hover:bg-surface-muted'
-              }`}
+              className={`flex items-center justify-center gap-1.5 rounded-md border p-2 text-xs font-medium transition-all ${format === 'VIDEO'
+                ? 'border-accent bg-accent/15 text-accent font-semibold ring-1 ring-accent'
+                : 'border-border bg-surface text-fg-subtle hover:text-fg hover:bg-surface-muted'
+                }`}
             >
               <Video className="h-3.5 w-3.5" />
               Video Call
@@ -214,11 +213,10 @@ export function InterviewProposalModal({
             <button
               type="button"
               onClick={() => setFormat('PHONE')}
-              className={`flex items-center justify-center gap-1.5 rounded-md border p-2 text-xs font-medium transition-all ${
-                format === 'PHONE'
-                  ? 'border-accent bg-accent/15 text-accent font-semibold ring-1 ring-accent'
-                  : 'border-border bg-surface text-fg-subtle hover:text-fg hover:bg-surface-muted'
-              }`}
+              className={`flex items-center justify-center gap-1.5 rounded-md border p-2 text-xs font-medium transition-all ${format === 'PHONE'
+                ? 'border-accent bg-accent/15 text-accent font-semibold ring-1 ring-accent'
+                : 'border-border bg-surface text-fg-subtle hover:text-fg hover:bg-surface-muted'
+                }`}
             >
               <Phone className="h-3.5 w-3.5" />
               Phone Call
@@ -226,11 +224,10 @@ export function InterviewProposalModal({
             <button
               type="button"
               onClick={() => setFormat('IN_PERSON')}
-              className={`flex items-center justify-center gap-1.5 rounded-md border p-2 text-xs font-medium transition-all ${
-                format === 'IN_PERSON'
-                  ? 'border-accent bg-accent/15 text-accent font-semibold ring-1 ring-accent'
-                  : 'border-border bg-surface text-fg-subtle hover:text-fg hover:bg-surface-muted'
-              }`}
+              className={`flex items-center justify-center gap-1.5 rounded-md border p-2 text-xs font-medium transition-all ${format === 'IN_PERSON'
+                ? 'border-accent bg-accent/15 text-accent font-semibold ring-1 ring-accent'
+                : 'border-border bg-surface text-fg-subtle hover:text-fg hover:bg-surface-muted'
+                }`}
             >
               <MapPin className="h-3.5 w-3.5" />
               In Person
@@ -280,7 +277,7 @@ export function InterviewProposalModal({
             type="button"
             variant="secondary"
             size="sm"
-            onClick={onClose}
+            onClick={handleClose}
             disabled={isLoading}
           >
             Cancel

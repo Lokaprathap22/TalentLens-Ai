@@ -97,8 +97,21 @@ export async function parseMultipartUpload(
 
   const files: ParsedUploadedFile[] = [];
   const tempPathsToClean: string[] = [];
+  let activeWriteStream: ReturnType<typeof createWriteStream> | null = null;
 
   const cleanupAll = async () => {
+    if (activeWriteStream) {
+      const streamToClose = activeWriteStream;
+      activeWriteStream = null;
+      await new Promise<void>((resolve) => {
+        if (streamToClose.destroyed || streamToClose.closed) {
+          resolve();
+          return;
+        }
+        streamToClose.once('close', () => resolve());
+        streamToClose.destroy();
+      });
+    }
     for (const p of tempPathsToClean) {
       await fs.unlink(p).catch(() => {});
     }
@@ -107,6 +120,7 @@ export async function parseMultipartUpload(
   try {
     let buffer = Buffer.alloc(0);
     let currentFileStream: ReturnType<typeof createWriteStream> | null = null;
+    let currentStreamError: Error | null = null;
     let currentTempPath: string | null = null;
     let currentHash = createHash('sha256');
     let currentBytes = 0;
@@ -119,13 +133,18 @@ export async function parseMultipartUpload(
     let totalFilesBytes = 0;
 
     const finishCurrentFile = async () => {
+      if (currentStreamError) {
+        throw currentStreamError;
+      }
       if (currentFileStream && currentTempPath) {
+        const closingStream = currentFileStream;
         await new Promise<void>((resolve, reject) => {
-          currentFileStream!.end((err?: Error | null) => {
+          closingStream.end((err?: Error | null) => {
             if (err) reject(err);
             else resolve();
           });
         });
+        activeWriteStream = null;
 
         if (currentBytes === 0) {
           // Discard temp file for empty uploads, but preserve slot entry so service records rejection & clientFileId
@@ -247,7 +266,12 @@ export async function parseMultipartUpload(
             currentClientFileId = clientFileId;
             currentTempPath = path.join(tempDir, `talentlens-upload-${randomUUID()}.tmp`);
             tempPathsToClean.push(currentTempPath);
+            currentStreamError = null;
             currentFileStream = createWriteStream(currentTempPath);
+            activeWriteStream = currentFileStream;
+            currentFileStream.on('error', (streamErr) => {
+              currentStreamError = streamErr;
+            });
             currentHash = createHash('sha256');
             currentBytes = 0;
             currentHeaderBuffer = Buffer.alloc(0);
@@ -298,10 +322,20 @@ export async function parseMultipartUpload(
               currentFileType = detectFileTypeFromMagicBytes(currentHeaderBuffer);
             }
 
-            await new Promise<void>((resolve) => {
-              if (!currentFileStream!.write(chunkToWrite)) {
-                currentFileStream!.once('drain', resolve);
+            if (currentStreamError) {
+              throw currentStreamError;
+            }
+            await new Promise<void>((resolve, reject) => {
+              const stream = currentFileStream!;
+              const onErr = (err: Error) => reject(err);
+              stream.once('error', onErr);
+              if (!stream.write(chunkToWrite)) {
+                stream.once('drain', () => {
+                  stream.off('error', onErr);
+                  resolve();
+                });
               } else {
+                stream.off('error', onErr);
                 resolve();
               }
             });

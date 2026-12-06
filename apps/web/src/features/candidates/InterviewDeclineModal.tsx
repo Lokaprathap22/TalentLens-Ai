@@ -98,7 +98,7 @@ export function InterviewDeclineModal({
             type="button"
             variant="secondary"
             size="sm"
-            onClick={onClose}
+            onClick={handleClose}
             disabled={isLoading}
           >
             Cancel

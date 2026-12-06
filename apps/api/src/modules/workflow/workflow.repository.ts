@@ -501,6 +501,7 @@ export interface WorkflowRepository {
     }>;
     interviews?: Array<{
       id: string;
+      proposerRole?: string | undefined;
       startAt: string;
       endAt: string;
       timezone: string;
@@ -534,6 +535,7 @@ export interface WorkflowRepository {
     reason?: string,
   ): Promise<{
     id: string;
+    requisitionId: string;
     decision: string;
     proposedAt: Date;
     startAt: Date;
@@ -732,7 +734,8 @@ function formatAuditLogToActivityItem(
       kind = 'submitted';
       summary = `${candCode} submitted to client for ${reqTitle}`;
       break;
-    case 'CLIENT_DECISION_RECORDED': {
+    case 'CLIENT_DECISION_RECORDED':
+    case 'CLIENT_FEEDBACK_RECORDED': {
       const meta = log.metadataJson as Record<string, unknown> | null;
       const dec = meta && typeof meta['decision'] === 'string' ? meta['decision'] : '';
       if (dec === 'SHORTLIST') {
@@ -756,6 +759,7 @@ function formatAuditLogToActivityItem(
       summary = `Interview confirmed for ${candCode} (${reqTitle})`;
       break;
     case 'INTERVIEW_REJECTED':
+    case 'INTERVIEW_PROPOSAL_REJECTED':
       kind = 'review_recorded';
       summary = `Interview proposal declined for ${candCode} (${reqTitle})`;
       break;
@@ -772,10 +776,12 @@ function formatAuditLogToActivityItem(
       summary = `${candCode} shortlisted for ${reqTitle}`;
       break;
     case 'CONSENT_WITHDRAWN':
+    case 'CONSENT_WITHDRAWN_BY_CANDIDATE':
       kind = 'consent_withdrawn';
       summary = `Consent withdrawn by candidate for ${reqTitle}`;
       break;
     case 'CONSENT_CAPTURED':
+    case 'CONSENT_ACCEPTED_AND_RECORDED':
       kind = 'assessment_complete';
       summary = `Requisition consent confirmed for ${candCode} (${reqTitle})`;
       break;
@@ -1873,6 +1879,7 @@ export function createWorkflowRepository(
         feedbackHistory: record.decisions,
         interviews: record.interviewProposals.map((ip) => ({
           id: ip.id,
+          proposerRole: ip.proposerRole,
           startAt: ip.startAt.toISOString(),
           endAt: ip.endAt.toISOString(),
           timezone: ip.timezone,
@@ -2089,6 +2096,7 @@ export function createWorkflowRepository(
         feedbackHistory: record.decisions,
         interviews: record.interviewProposals.map((ip) => ({
           id: ip.id,
+          proposerRole: ip.proposerRole,
           startAt: ip.startAt.toISOString(),
           endAt: ip.endAt.toISOString(),
           timezone: ip.timezone,
@@ -2718,6 +2726,7 @@ export function createWorkflowRepository(
 
         return {
           id: proposal.id,
+          requisitionId: submission.requisitionId,
           decision: decisionRecord.decision,
           proposedAt: proposal.startAt,
           startAt: proposal.startAt,
@@ -2953,7 +2962,11 @@ export function createWorkflowRepository(
                 subject: null,
                 html: null,
                 text: null,
-                payloadJson: { candidateId: submission.candidateId },
+                payloadJson: {
+                  candidateId: submission.candidateId,
+                  requisitionId,
+                  submissionId: submission.id,
+                },
                 encryptedPayload,
                 keyId,
                 status: 'PENDING',
@@ -3163,7 +3176,11 @@ export function createWorkflowRepository(
                 subject: null,
                 html: null,
                 text: null,
-                payloadJson: { candidateId: submission.candidateId },
+                payloadJson: {
+                  candidateId: submission.candidateId,
+                  requisitionId,
+                  submissionId: submission.id,
+                },
                 encryptedPayload,
                 keyId,
                 status: 'PENDING',

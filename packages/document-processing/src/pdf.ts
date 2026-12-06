@@ -214,7 +214,15 @@ export class PdfTextExtractor implements DocumentParser {
         );
       }
 
-      const fullText = extractedPages.join('\n\n').trim();
+      const rawJoinedText = extractedPages.join('\n\n');
+      const leadingTrimCount = rawJoinedText.length - rawJoinedText.trimStart().length;
+      if (leadingTrimCount > 0) {
+        for (const pos of pagePositions) {
+          pos.startOffset = Math.max(0, pos.startOffset - leadingTrimCount);
+          pos.endOffset = Math.max(pos.startOffset, pos.endOffset - leadingTrimCount);
+        }
+      }
+      const fullText = rawJoinedText.trim();
 
       // Check if scanned (no text layer) or image-dominant with sparse text (< 100 characters)
       const hasImages =
@@ -712,18 +720,28 @@ export class PdfTextExtractor implements DocumentParser {
   }
 
   private unescapePdfString(str: string): string {
-    return str
-      .replace(/\\([0-7]{1,3})/g, (_match, octal: string) =>
-        String.fromCharCode(parseInt(octal, 8)),
-      )
-      .replace(/\\n/g, '\n')
-      .replace(/\\r/g, '\r')
-      .replace(/\\t/g, '\t')
-      .replace(/\\b/g, '\b')
-      .replace(/\\f/g, '\f')
-      .replace(/\\\(/g, '(')
-      .replace(/\\\)/g, ')')
-      .replace(/\\\\/g, '\\');
+    return str.replace(/\\([0-7]{1,3}|[nrtbf()\\])/g, (_match, seq: string) => {
+      switch (seq) {
+        case 'n':
+          return '\n';
+        case 'r':
+          return '\r';
+        case 't':
+          return '\t';
+        case 'b':
+          return '\b';
+        case 'f':
+          return '\f';
+        case '(':
+          return '(';
+        case ')':
+          return ')';
+        case '\\':
+          return '\\';
+        default:
+          return String.fromCharCode(parseInt(seq, 8));
+      }
+    });
   }
 
   private decodePdfHexString(hex: string): string {

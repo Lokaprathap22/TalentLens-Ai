@@ -421,7 +421,11 @@ export function runPreflightEnv(argv = process.argv.slice(2), deps = {}) {
   try {
     const parsedGroqUrl = new URL(effectiveGroqBaseUrl);
     groqUrlValid =
-      parsedGroqUrl.protocol === 'https:' && !parsedGroqUrl.username && !parsedGroqUrl.password;
+      parsedGroqUrl.protocol === 'https:' &&
+      !parsedGroqUrl.username &&
+      !parsedGroqUrl.password &&
+      !parsedGroqUrl.search &&
+      !parsedGroqUrl.hash;
   } catch {
     groqUrlValid = false;
   }
@@ -543,12 +547,12 @@ export function runPreflightEnv(argv = process.argv.slice(2), deps = {}) {
   // 6. Security Secrets & Keys
   log('\n--- 6. Cryptographic Security Secrets ---');
   const activeKeyId = (env.EMAIL_OUTBOX_ACTIVE_KEY_ID || 'v1').trim();
-  const activeKeyIdValid = /^[a-zA-Z0-9_-]{1,32}$/.test(activeKeyId);
+  const activeKeyIdValid = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(activeKeyId);
   check(
     'Security',
     'EMAIL_OUTBOX_ACTIVE_KEY_ID',
     activeKeyIdValid,
-    'Must match /^[a-zA-Z0-9_-]{1,32}$/ (default: v1)',
+    'Must match /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/ (default: v1)',
   );
   check(
     'Security',
@@ -573,7 +577,7 @@ export function runPreflightEnv(argv = process.argv.slice(2), deps = {}) {
       const kid = entry.slice(0, idx).trim();
       const kval = entry.slice(idx + 1).trim();
       if (
-        !/^[a-zA-Z0-9_-]{1,32}$/.test(kid) ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(kid) ||
         !/^[0-9a-fA-F]{64}$/.test(kval) ||
         kid === activeKeyId ||
         seenIds.has(kid)

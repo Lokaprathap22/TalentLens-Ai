@@ -115,6 +115,7 @@ export interface AuthContextValue {
   clearLogoutError: () => void;
   login: (input: LoginInput) => Promise<AuthenticatedUser>;
   establishSession?: ((user: AuthenticatedUser) => Promise<void>) | undefined;
+  clearSession?: (() => void) | undefined;
   logout: () => Promise<void>;
   retryInitialization: () => Promise<void>;
   updateUser: (user: AuthenticatedUser) => void;
@@ -399,6 +400,18 @@ export function AuthProvider({ children }: { children: ReactNode }): React.JSX.E
     }
   }, []);
 
+  const clearSession = useCallback(() => {
+    operationVersionRef.current += 1;
+    pendingUserRef.current = null;
+    clearCsrfToken();
+    setLogoutError(null);
+    if (mountedRef.current) {
+      setIsInitializing(false);
+      setIsLoggingOut(false);
+      setState({ status: 'unauthenticated' });
+    }
+  }, []);
+
   const contextValue = useMemo<AuthContextValue>(
     () => ({
       state,
@@ -408,6 +421,7 @@ export function AuthProvider({ children }: { children: ReactNode }): React.JSX.E
       clearLogoutError,
       login,
       establishSession,
+      clearSession,
       logout,
       retryInitialization,
       updateUser,
@@ -420,6 +434,7 @@ export function AuthProvider({ children }: { children: ReactNode }): React.JSX.E
       clearLogoutError,
       login,
       establishSession,
+      clearSession,
       logout,
       retryInitialization,
       updateUser,

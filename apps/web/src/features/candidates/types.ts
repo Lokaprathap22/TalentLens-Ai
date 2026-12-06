@@ -493,6 +493,7 @@ export interface CandidateSubmissionDetail {
 
 export interface CandidateInterviewDetail {
   id: string;
+  proposerRole?: string | undefined;
   startAt: string;
   endAt: string;
   timezone: string;

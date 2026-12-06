@@ -2,11 +2,13 @@ import { AlertCircle, AlertTriangle, CheckCircle2, ShieldAlert, Trash2 } from 'l
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 
+import { LogoMark, Wordmark } from '../../components/brand.js';
 import { Badge } from '../../components/ui/badge.js';
 import { Button } from '../../components/ui/button.js';
 import { Card } from '../../components/ui/card.js';
 import { Field, Input } from '../../components/ui/form-controls.js';
 import { isApiError } from '../../lib/api-client.js';
+import { usePageTitle } from '../../lib/use-page-title.js';
 import { confirmCandidateDeletion, requestCandidateDeletion } from './consent.api.js';
 import type { CandidateDeletionConfirmResult } from './types.js';
 
@@ -50,6 +52,7 @@ export function sanitizeUrlToken(): void {
 }
 
 export function ConsentDeletionPage(): React.JSX.Element {
+  usePageTitle('Candidate Data Deletion');
   const [token, setToken] = useState<string | null>(() => extractTokenFromUrl());
 
   useEffect(() => {
@@ -95,14 +98,18 @@ export function ConsentDeletionPage(): React.JSX.Element {
   const handleRequest = useCallback(
     async (e: FormEvent) => {
       e.preventDefault();
-      if (!email.trim()) return;
+      const trimmedEmail = email.trim();
+      if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+        setRequestError('Please enter a valid email address.');
+        return;
+      }
 
       setRequestStatus('submitting');
       setRequestError(null);
 
       try {
         const result = await requestCandidateDeletion(
-          email.trim(),
+          trimmedEmail,
           candidateCode.trim() || undefined,
         );
         setRequestMessage(result.message);
@@ -154,14 +161,19 @@ export function ConsentDeletionPage(): React.JSX.Element {
   }, [token]);
 
   return (
-    <div className="min-h-screen bg-canvas px-4 py-12 sm:px-6 lg:px-8">
+    <main className="min-h-screen bg-canvas px-4 py-12 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-xl">
+        {/* Brand */}
+        <div className="mb-6 flex items-center justify-center gap-2.5">
+          <LogoMark className="size-8" />
+          <Wordmark className="text-lg text-fg" />
+        </div>
         {/* Header */}
         <div className="mb-8 text-center">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-danger-subtle text-danger">
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-danger-soft text-danger">
             <Trash2 className="h-7 w-7" aria-hidden="true" />
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-fg-default sm:text-3xl">
+          <h1 className="text-2xl font-bold tracking-tight text-fg sm:text-3xl">
             Candidate Data Deletion Portal
           </h1>
           <p className="mt-2 text-sm text-fg-muted">
@@ -174,15 +186,15 @@ export function ConsentDeletionPage(): React.JSX.Element {
           <div className="space-y-6">
             {confirmStatus === 'confirmed' && confirmResult ? (
               confirmResult.status === 'PENDING_RETRY' ? (
-                <Card className="border-warning/40 p-6 sm:p-8">
+                <Card className="border-warning-border p-6 sm:p-8">
                   <div className="text-center">
-                    <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-warning-subtle text-warning">
+                    <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-warning-soft text-warning">
                       <AlertTriangle className="h-6 w-6" aria-hidden="true" />
                     </div>
                     <Badge tone="warning" className="mb-2">
                       Data Erasure Queued for Automatic Completion
                     </Badge>
-                    <h2 className="text-xl font-semibold text-fg-default">
+                    <h2 className="text-xl font-semibold text-fg">
                       Your Deletion Request Is Confirmed and In Progress
                     </h2>
                     <p className="mt-3 text-sm leading-relaxed text-fg-muted">
@@ -205,15 +217,15 @@ export function ConsentDeletionPage(): React.JSX.Element {
                   </div>
                 </Card>
               ) : (
-                <Card className="border-success/30 p-6 sm:p-8">
+                <Card className="border-success-border p-6 sm:p-8">
                   <div className="text-center">
-                    <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-success-subtle text-success">
+                    <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-success-soft text-success">
                       <CheckCircle2 className="h-6 w-6" aria-hidden="true" />
                     </div>
                     <Badge tone="success" className="mb-2">
                       Data Erasure Completed
                     </Badge>
-                    <h2 className="text-xl font-semibold text-fg-default">
+                    <h2 className="text-xl font-semibold text-fg">
                       Your Data Has Been Permanently Erased
                     </h2>
                     <p className="mt-3 text-sm leading-relaxed text-fg-muted">
@@ -221,8 +233,8 @@ export function ConsentDeletionPage(): React.JSX.Element {
                       assessments, and profile information have been permanently purged from our
                       databases and object storage.
                     </p>
-                    <div className="mt-6 rounded-lg bg-canvas-subtle p-4 text-left text-xs text-fg-subtle">
-                      <div className="font-medium text-fg-default">Erasure Summary</div>
+                    <div className="mt-6 rounded-lg bg-surface-muted p-4 text-left text-xs text-fg-subtle">
+                      <div className="font-medium text-fg">Erasure Summary</div>
                       <ul className="mt-2 list-inside list-disc space-y-1">
                         <li>Candidate identity cryptographically redacted</li>
                         <li>Uploaded CV documents deleted from secure cloud storage</li>
@@ -247,15 +259,15 @@ export function ConsentDeletionPage(): React.JSX.Element {
                 </Card>
               )
             ) : confirmStatus === 'invalid_token' ? (
-              <Card className="border-danger/30 p-6 sm:p-8">
+              <Card className="border-danger-border p-6 sm:p-8">
                 <div className="text-center">
-                  <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-danger-subtle text-danger">
+                  <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-danger-soft text-danger">
                     <AlertCircle className="h-6 w-6" aria-hidden="true" />
                   </div>
                   <Badge tone="danger" className="mb-2">
                     Link Expired or Invalid
                   </Badge>
-                  <h2 className="text-xl font-semibold text-fg-default">
+                  <h2 className="text-xl font-semibold text-fg">
                     Verification Link Unavailable
                   </h2>
                   <p className="mt-3 text-sm leading-relaxed text-fg-muted">
@@ -285,13 +297,13 @@ export function ConsentDeletionPage(): React.JSX.Element {
                 <div className="space-y-6">
                   {/* Warning Box */}
                   <div
-                    className="rounded-xl border border-warning/40 bg-warning-subtle/50 p-4"
+                    className="rounded-xl border border-warning-border bg-warning-soft p-4"
                     role="alert"
                   >
                     <div className="flex gap-3">
                       <AlertTriangle className="h-5 w-5 shrink-0 text-warning" aria-hidden="true" />
-                      <div className="text-xs text-fg-default sm:text-sm">
-                        <span className="font-semibold text-fg-default">Irreversible Action:</span>{' '}
+                      <div className="text-xs text-fg sm:text-sm">
+                        <span className="font-semibold text-fg">Irreversible Action:</span>{' '}
                         Once confirmed, all your personal information, resumes, and evaluation
                         records will be permanently destroyed. This cannot be undone or recovered.
                       </div>
@@ -299,7 +311,7 @@ export function ConsentDeletionPage(): React.JSX.Element {
                   </div>
 
                   <div>
-                    <h2 className="text-lg font-semibold text-fg-default">
+                    <h2 className="text-lg font-semibold text-fg">
                       Confirm Permanent Candidate Erasure
                     </h2>
                     <p className="mt-1 text-sm text-fg-muted">
@@ -307,7 +319,7 @@ export function ConsentDeletionPage(): React.JSX.Element {
                     </p>
                   </div>
 
-                  <div className="rounded-lg border border-border-subtle bg-canvas-subtle p-4">
+                  <div className="rounded-lg border border-border bg-surface-muted p-4">
                     <div className="text-xs font-semibold uppercase tracking-wider text-fg-subtle">
                       Scope of Erasure
                     </div>
@@ -322,7 +334,7 @@ export function ConsentDeletionPage(): React.JSX.Element {
                       <li className="flex items-start gap-2">
                         <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-danger" />
                         <span>
-                          <strong>Assessments & Notes:</strong> AI criteria evaluations, scores, and
+                          <strong>Assessments &amp; Notes:</strong> AI criteria evaluations, scores, and
                           recruiter notes are purged.
                         </span>
                       </li>
@@ -345,7 +357,7 @@ export function ConsentDeletionPage(): React.JSX.Element {
 
                   {confirmError && (
                     <div
-                      className="rounded-lg border border-danger/30 bg-danger-subtle p-3 text-xs text-danger"
+                      className="rounded-lg border border-danger-border bg-danger-soft p-3 text-xs text-danger"
                       role="alert"
                     >
                       {confirmError}
@@ -363,7 +375,7 @@ export function ConsentDeletionPage(): React.JSX.Element {
                     />
                     <label
                       htmlFor="confirm-ack"
-                      className="cursor-pointer text-xs leading-normal text-fg-default"
+                      className="cursor-pointer text-xs leading-normal text-fg"
                     >
                       I understand that this action is irreversible and will permanently delete all
                       my records, evaluations, and uploaded resumes.
@@ -401,7 +413,7 @@ export function ConsentDeletionPage(): React.JSX.Element {
             <Card className="p-6 sm:p-8">
               <div className="space-y-6">
                 <div>
-                  <h2 className="text-lg font-semibold text-fg-default">
+                  <h2 className="text-lg font-semibold text-fg">
                     Request Data Deletion Verification
                   </h2>
                   <p className="mt-1 text-sm text-fg-muted">
@@ -411,9 +423,9 @@ export function ConsentDeletionPage(): React.JSX.Element {
                 </div>
 
                 {/* Information Callout: Difference between Withdrawal vs Erasure */}
-                <div className="rounded-xl border border-border-subtle bg-canvas-subtle p-4 text-xs text-fg-muted space-y-2">
-                  <div className="flex items-center gap-2 font-semibold text-fg-default">
-                    <ShieldAlert className="h-4 w-4 text-primary" aria-hidden="true" />
+                <div className="rounded-xl border border-border bg-surface-muted p-4 text-xs text-fg-muted space-y-2">
+                  <div className="flex items-center gap-2 font-semibold text-fg">
+                    <ShieldAlert className="h-4 w-4 text-accent" aria-hidden="true" />
                     Consent Withdrawal vs. Right to Erasure
                   </div>
                   <p>
@@ -427,11 +439,14 @@ export function ConsentDeletionPage(): React.JSX.Element {
                 </div>
 
                 {requestStatus === 'submitted' ? (
-                  <div className="rounded-xl border border-success/30 bg-success-subtle p-5">
+                  <div
+                    role="status"
+                    className="rounded-xl border border-success-border bg-success-soft p-5"
+                  >
                     <div className="flex gap-3">
                       <CheckCircle2 className="h-5 w-5 shrink-0 text-success" aria-hidden="true" />
                       <div className="space-y-2">
-                        <div className="text-sm font-semibold text-fg-default">
+                        <div className="text-sm font-semibold text-fg">
                           Verification Email Sent
                         </div>
                         <p className="text-xs text-fg-muted">
@@ -461,7 +476,7 @@ export function ConsentDeletionPage(): React.JSX.Element {
                   <form onSubmit={handleRequest} noValidate className="space-y-4">
                     {requestError && (
                       <div
-                        className="rounded-lg border border-danger/30 bg-danger-subtle p-3 text-xs text-danger"
+                        className="rounded-lg border border-danger-border bg-danger-soft p-3 text-xs text-danger"
                         role="alert"
                       >
                         {requestError}
@@ -521,6 +536,6 @@ export function ConsentDeletionPage(): React.JSX.Element {
           </div>
         )}
       </div>
-    </div>
+    </main>
   );
 }

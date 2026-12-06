@@ -6,6 +6,8 @@ import {
   type AuthorizationService,
 } from '../modules/authorization/authorization.service.js';
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export interface ClientMembershipMiddlewareDependencies {
   authorizationService: Pick<AuthorizationService, 'authorizeClientMembership'>;
   clientParam?: string;
@@ -26,6 +28,11 @@ export function createRequireClientMembership(
     const clientId = request.params[clientParam];
     if (typeof clientId !== 'string' || clientId.length === 0) {
       response.status(403).json({ error: 'forbidden' });
+      return;
+    }
+
+    if (!UUID_REGEX.test(clientId)) {
+      response.status(400).json({ error: 'invalid_request' });
       return;
     }
 

@@ -508,4 +508,4 @@ echo -e "  • React/Nginx Web:   Serving (Container: ${COMPOSE_PROJECT_NAME}-we
 echo -e "  • Ingress (${CADDY_TOPOLOGY}):    Validated & Active (${PUBLIC_ORIGIN})"
 echo -e "================================================================================\n"
 log_info "To bootstrap your initial recruiter organization account, execute:"
-echo -e "  ${BOLD}${COMPOSE_CMD[*]} exec api node apps/api/dist/scripts/bootstrap.js \"Your Org Name\" \"recruiter@yourdomain.com\"${RESET}\n"
+echo -e "  ${BOLD}${COMPOSE_CMD[*]} exec api node apps/api/dist/scripts/bootstrap.js \"Your Org Name\" \"recruiter@yourdomain.com\" --print-activation-link${RESET}\n"

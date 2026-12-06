@@ -83,6 +83,8 @@ export function ScorecardEditorPage(): React.JSX.Element {
     approveDraft,
   } = useScorecardDetail(requisitionId, versionId);
 
+  const [reqReloadTick, setReqReloadTick] = useState(0);
+
   useEffect(() => {
     let cancelled = false;
     async function loadReq() {
@@ -102,7 +104,7 @@ export function ScorecardEditorPage(): React.JSX.Element {
     return () => {
       cancelled = true;
     };
-  }, [requisitionId]);
+  }, [requisitionId, reqReloadTick]);
 
   const filteredCriteria = useMemo(() => {
     if (!scorecard) return [];
@@ -149,7 +151,7 @@ export function ScorecardEditorPage(): React.JSX.Element {
           },
         ]}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="ghost"
               onClick={() => navigate(`/requisitions/${requisitionId}/scorecards`)}
@@ -214,7 +216,10 @@ export function ScorecardEditorPage(): React.JSX.Element {
           <ErrorState
             title="Failed to load scorecard"
             description={initialError}
-            onRetry={() => void reload()}
+            onRetry={() => {
+              setReqReloadTick((t) => t + 1);
+              void reload();
+            }}
           />
         </Card>
       ) : scorecard ? (
@@ -532,15 +537,17 @@ export function ScorecardEditorPage(): React.JSX.Element {
       ) : null}
 
       {/* Add Criterion Modal */}
-      <CriterionFormDialog
-        open={isAddOpen}
-        onClose={() => setIsAddOpen(false)}
-        mode="create"
-        jdText={requisition?.jdText}
-        onSubmit={(data) => {
-          addCriterion(data);
-        }}
-      />
+      {isAddOpen ? (
+        <CriterionFormDialog
+          open={isAddOpen}
+          onClose={() => setIsAddOpen(false)}
+          mode="create"
+          jdText={requisition?.jdText}
+          onSubmit={(data) => {
+            addCriterion(data);
+          }}
+        />
+      ) : null}
 
       {/* Edit Criterion Modal */}
       {editingCriterion ? (
@@ -607,13 +614,14 @@ export function ScorecardEditorPage(): React.JSX.Element {
       ) : null}
 
       {/* Clone Modal */}
-      {requisition && scorecard ? (
+      {requisition && scorecard && isCloneOpen ? (
         <ScorecardCreationDialog
           open={isCloneOpen}
           onClose={() => setIsCloneOpen(false)}
           requisitionId={requisitionId}
           requisitionTitle={requisition.title}
           existingScorecards={[scorecard]}
+          defaultMode="clone"
           onCreated={(created) => {
             setIsCloneOpen(false);
             navigate(`/requisitions/${requisitionId}/scorecards/${created.id}`);

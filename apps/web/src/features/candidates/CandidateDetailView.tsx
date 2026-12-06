@@ -432,7 +432,10 @@ export function CandidateDetailView({
             {candidate.assessment ? (
               <Badge tone={candidate.assessment.status === 'COMPLETE' ? 'success' : 'warning'} dot>
                 Score: {candidate.assessment.score ?? '—'}% (
-                {Math.round(candidate.assessment.coverage * 100)}% coverage)
+                {candidate.assessment.coverage > 0 && candidate.assessment.coverage <= 1
+                  ? Math.round(candidate.assessment.coverage * 100)
+                  : Math.round(candidate.assessment.coverage)}
+                % coverage)
               </Badge>
             ) : null}
           </div>
@@ -447,9 +450,9 @@ export function CandidateDetailView({
       {hasInspectedOriginal ? (
         <div
           role="status"
-          className="flex items-center gap-3 rounded-lg border border-emerald-500/20 bg-emerald-500/10 p-3.5 text-xs text-emerald-300"
+          className="flex items-center gap-3 rounded-lg border border-success-border bg-success-soft p-3.5 text-xs text-success"
         >
-          <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400" />
+          <ShieldCheck className="h-4 w-4 shrink-0 text-success" />
           <p>
             <span className="font-semibold">Recruiter inspection verified:</span> The original CV
             has been retrieved and verified for compliance. Candidate is eligible for client
@@ -459,10 +462,10 @@ export function CandidateDetailView({
       ) : (
         <div
           role="status"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-200"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning-border bg-warning-soft p-3.5 text-xs text-warning"
         >
           <div className="flex min-w-0 flex-1 items-start gap-3">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
             <p className="min-w-0">
               <span className="font-semibold">Compliance requirement:</span> Recruiter inspection of
               the original CV file is required before submitting this candidate to the client.
@@ -471,7 +474,7 @@ export function CandidateDetailView({
           <Button
             size="sm"
             variant="secondary"
-            className="shrink-0 border-amber-500/40 text-amber-200 hover:bg-amber-500/20"
+            className="shrink-0 border-warning-border bg-surface text-warning hover:bg-warning-soft"
             onClick={() => void inspectOriginalFile()}
             disabled={fileStatus === 'loading'}
           >
@@ -554,9 +557,11 @@ export function CandidateDetailView({
                 onClick={async () => {
                   setUserSelectedDecision('REVIEWED');
                   setReviewSuccessMessage(null);
-                  await recordReview('REVIEWED', reviewNotes.trim() || undefined);
-                  setReviewSuccessMessage('Review decision recorded as Reviewed.');
-                  setTimeout(() => setReviewSuccessMessage(null), 4000);
+                  const ok = await recordReview('REVIEWED', reviewNotes.trim() || undefined);
+                  if (ok) {
+                    setReviewSuccessMessage('Review decision recorded as Reviewed.');
+                    setTimeout(() => setReviewSuccessMessage(null), 4000);
+                  }
                 }}
                 className="text-xs inline-flex items-center justify-center gap-1"
               >
@@ -571,9 +576,11 @@ export function CandidateDetailView({
                 onClick={async () => {
                   setUserSelectedDecision('NEEDS_REVIEW');
                   setReviewSuccessMessage(null);
-                  await recordReview('NEEDS_REVIEW', reviewNotes.trim() || undefined);
-                  setReviewSuccessMessage('Candidate flagged for further review.');
-                  setTimeout(() => setReviewSuccessMessage(null), 4000);
+                  const ok = await recordReview('NEEDS_REVIEW', reviewNotes.trim() || undefined);
+                  if (ok) {
+                    setReviewSuccessMessage('Candidate flagged for further review.');
+                    setTimeout(() => setReviewSuccessMessage(null), 4000);
+                  }
                 }}
                 className="text-xs inline-flex items-center justify-center gap-1"
               >
@@ -588,9 +595,11 @@ export function CandidateDetailView({
                 onClick={async () => {
                   setUserSelectedDecision('CLOSED');
                   setReviewSuccessMessage(null);
-                  await recordReview('CLOSED', reviewNotes.trim() || undefined);
-                  setReviewSuccessMessage('Candidate application marked as Closed.');
-                  setTimeout(() => setReviewSuccessMessage(null), 4000);
+                  const ok = await recordReview('CLOSED', reviewNotes.trim() || undefined);
+                  if (ok) {
+                    setReviewSuccessMessage('Candidate application marked as Closed.');
+                    setTimeout(() => setReviewSuccessMessage(null), 4000);
+                  }
                 }}
                 className="text-xs inline-flex items-center justify-center gap-1"
               >
@@ -623,9 +632,14 @@ export function CandidateDetailView({
                     disabled={isSubmittingReview}
                     onClick={async () => {
                       setReviewSuccessMessage(null);
-                      await recordReview(selectedDecision, reviewNotes.trim() || undefined);
-                      setReviewSuccessMessage('Review notes updated successfully.');
-                      setTimeout(() => setReviewSuccessMessage(null), 4000);
+                      const ok = await recordReview(
+                        selectedDecision,
+                        reviewNotes.trim() || undefined,
+                      );
+                      if (ok) {
+                        setReviewSuccessMessage('Review notes updated successfully.');
+                        setTimeout(() => setReviewSuccessMessage(null), 4000);
+                      }
                     }}
                   >
                     Save Notes
@@ -635,14 +649,20 @@ export function CandidateDetailView({
             </div>
 
             {reviewError ? (
-              <div className="rounded border border-danger/30 bg-danger/5 p-2 text-xs text-danger flex items-center gap-2">
+              <div
+                role="alert"
+                className="rounded border border-danger-border bg-danger-soft p-2 text-xs text-danger flex items-center gap-2"
+              >
                 <AlertCircle className="h-4 w-4 shrink-0" />
                 <span>{reviewError}</span>
               </div>
             ) : null}
 
             {reviewSuccessMessage ? (
-              <div className="rounded border border-success/30 bg-success/5 p-2 text-xs text-success flex items-center gap-2">
+              <div
+                role="status"
+                className="rounded border border-success-border bg-success-soft p-2 text-xs text-success flex items-center gap-2"
+              >
                 <CheckCircle2 className="h-4 w-4 shrink-0" />
                 <span>{reviewSuccessMessage}</span>
               </div>
@@ -663,9 +683,9 @@ export function CandidateDetailView({
             </div>
 
             {candidate.shortlist ? (
-              <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs space-y-2">
-                <div className="flex items-center gap-2 text-emerald-300 font-semibold">
-                  <Star className="h-4 w-4 fill-emerald-400 text-emerald-400" />
+              <div className="rounded-lg border border-success-border bg-success-soft p-3 text-xs space-y-2">
+                <div className="flex items-center gap-2 text-success font-semibold">
+                  <Star className="h-4 w-4 fill-success text-success" />
                   Candidate is Shortlisted
                 </div>
                 <p className="text-fg-subtle">
@@ -751,11 +771,13 @@ export function CandidateDetailView({
                   }
                   onClick={async () => {
                     setShortlistSuccessMessage(null);
-                    await shortlist(shortlistNotes.trim() || undefined);
-                    setShortlistSuccessMessage(
-                      'Candidate successfully shortlisted for client submission.',
-                    );
-                    setTimeout(() => setShortlistSuccessMessage(null), 4000);
+                    const ok = await shortlist(shortlistNotes.trim() || undefined);
+                    if (ok) {
+                      setShortlistSuccessMessage(
+                        'Candidate successfully shortlisted for client submission.',
+                      );
+                      setTimeout(() => setShortlistSuccessMessage(null), 4000);
+                    }
                   }}
                   className="w-full text-xs h-8 flex items-center justify-center gap-1.5"
                   title={
@@ -773,9 +795,9 @@ export function CandidateDetailView({
                 </Button>
 
                 {!isConsentActive ||
-                !hasInspectedOriginal ||
-                candidate.review?.decision !== 'REVIEWED' ? (
-                  <p className="text-[11px] text-amber-300/90 text-center">
+                  !hasInspectedOriginal ||
+                  candidate.review?.decision !== 'REVIEWED' ? (
+                  <p className="text-xs text-warning text-center font-medium">
                     {!isConsentActive
                       ? 'Active candidate screening consent is required.'
                       : !hasInspectedOriginal
@@ -922,7 +944,7 @@ export function CandidateDetailView({
 
                           {/* Action buttons */}
                           <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-border/40">
-                            {iv.status === 'PROPOSED' ? (
+                            {iv.status === 'PROPOSED' && iv.proposerRole !== 'RECRUITER' ? (
                               <>
                                 <Button
                                   type="button"
@@ -978,7 +1000,7 @@ export function CandidateDetailView({
                                 type="button"
                                 size="sm"
                                 variant="secondary"
-                                className="h-6 text-[10px] px-2 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/20"
+                                className="h-6 text-[11px] px-2 border-success-border bg-success-soft text-success hover:bg-success-soft/80"
                                 disabled={isInterviewLoading}
                                 onClick={async () => {
                                   setInterviewSuccessMessage(null);
@@ -991,7 +1013,7 @@ export function CandidateDetailView({
                                   }
                                 }}
                               >
-                                <CheckCircle2 className="h-3 w-3 mr-1 text-emerald-400" />
+                                <CheckCircle2 className="h-3 w-3 mr-1 text-success" />
                                 Mark Completed
                               </Button>
                             ) : null}
@@ -1057,11 +1079,13 @@ export function CandidateDetailView({
                   }
                   onClick={async () => {
                     setSubmissionSuccessMessage(null);
-                    await submitToClient();
-                    setSubmissionSuccessMessage(
-                      `Candidate successfully submitted to ${candidate.client.name}.`,
-                    );
-                    setTimeout(() => setSubmissionSuccessMessage(null), 4000);
+                    const ok = await submitToClient();
+                    if (ok) {
+                      setSubmissionSuccessMessage(
+                        `Candidate successfully submitted to ${candidate.client.name}.`,
+                      );
+                      setTimeout(() => setSubmissionSuccessMessage(null), 4000);
+                    }
                   }}
                   className="w-full text-xs h-8 flex items-center justify-center gap-1.5"
                 >
@@ -1072,7 +1096,7 @@ export function CandidateDetailView({
                 </Button>
 
                 {!candidate.shortlist || !hasInspectedOriginal || !isConsentActive ? (
-                  <p className="text-[11px] text-amber-300/90 text-center">
+                  <p className="text-xs text-warning text-center font-medium">
                     {!candidate.shortlist
                       ? 'Candidate must be shortlisted first.'
                       : !hasInspectedOriginal
@@ -1384,7 +1408,10 @@ export function CandidateDetailView({
                 <div>
                   <span className="font-semibold text-fg">Evidence Coverage:</span>{' '}
                   <span className="font-bold text-fg">
-                    {Math.round(candidate.assessment.coverage * 100)}%
+                    {candidate.assessment.coverage > 0 && candidate.assessment.coverage <= 1
+                      ? Math.round(candidate.assessment.coverage * 100)
+                      : Math.round(candidate.assessment.coverage)}
+                    %
                   </span>
                 </div>
                 <div>
@@ -1392,7 +1419,7 @@ export function CandidateDetailView({
                   <Badge
                     tone={
                       candidate.assessment.status === 'COMPLETE' ||
-                      candidate.assessment.status === 'COMPLETED'
+                        candidate.assessment.status === 'COMPLETED'
                         ? 'success'
                         : candidate.assessment.status === 'NEEDS_REVIEW'
                           ? 'warning'
@@ -1403,7 +1430,7 @@ export function CandidateDetailView({
                     dot
                   >
                     {candidate.assessment.status === 'COMPLETE' ||
-                    candidate.assessment.status === 'COMPLETED'
+                      candidate.assessment.status === 'COMPLETED'
                       ? 'Assessment Complete'
                       : candidate.assessment.status === 'NEEDS_REVIEW'
                         ? 'Needs Recruiter Review'
@@ -1442,6 +1469,14 @@ export function CandidateDetailView({
                   const isPartial =
                     criterion.status === 'PARTIAL' || criterion.status === 'PARTIALLY_MET';
                   const isUncertain = criterion.status === 'UNCERTAIN';
+                  const isUnverified = criterion.status === 'UNVERIFIED';
+                  const isNotAssessed = criterion.status === 'NOT_ASSESSED';
+                  const scorePct =
+                    criterion.score === null
+                      ? null
+                      : criterion.score >= 0 && criterion.score <= 1
+                        ? Math.round(criterion.score * 100)
+                        : Math.round(criterion.score);
 
                   return (
                     <Card key={criterion.id} className="p-4 space-y-3">
@@ -1459,21 +1494,25 @@ export function CandidateDetailView({
                             tone={
                               isMatch
                                 ? 'success'
-                                : isPartial
+                                : isPartial || isUncertain || isUnverified
                                   ? 'warning'
-                                  : isUncertain
-                                    ? 'warning'
+                                  : isNotAssessed
+                                    ? 'neutral'
                                     : 'danger'
                             }
                             dot
                           >
                             {isMatch
-                              ? `Match (${criterion.score ?? '—'}%)`
+                              ? `Match (${scorePct ?? '—'}%)`
                               : isPartial
-                                ? `Partial (${criterion.score ?? '—'}%)`
+                                ? `Partial (${scorePct ?? '—'}%)`
                                 : isUncertain
                                   ? 'Uncertain / Conflicting'
-                                  : `Not Found (${criterion.score ?? '0'}%)`}
+                                  : isUnverified
+                                    ? 'Unverified Evidence'
+                                    : isNotAssessed
+                                      ? 'Not Assessed'
+                                      : 'Not Found'}
                           </Badge>
                         </div>
                       </div>
@@ -1707,7 +1746,16 @@ export function CandidateDetailView({
                 <div className="space-y-1 text-xs">
                   <div className="flex items-center justify-between">
                     <span className="text-fg-subtle">Decision:</span>
-                    <Badge tone="success" dot>
+                    <Badge
+                      tone={
+                        candidate.review.decision === 'REVIEWED'
+                          ? 'success'
+                          : candidate.review.decision === 'NEEDS_REVIEW'
+                            ? 'warning'
+                            : 'danger'
+                      }
+                      dot
+                    >
                       {candidate.review.decision}
                     </Badge>
                   </div>

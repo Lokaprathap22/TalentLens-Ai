@@ -4,6 +4,8 @@ export interface WorkerLifecycleDependencies {
   processNextDeletion?: (() => Promise<boolean>) | undefined;
   pollIntervalMs?: number | undefined;
   shutdownGraceMs?: number | undefined;
+  maxJobsPerCycle?: number | undefined;
+  maxEmailsPerCycle?: number | undefined;
   onWorkCompleted?: (() => void) | undefined;
   onPollCycleCompleted?: (() => void) | undefined;
   onError?: ((err: unknown) => void) | undefined;
@@ -28,6 +30,8 @@ export class WorkerLifecycleController {
   private readonly deps: WorkerLifecycleDependencies;
   private readonly pollIntervalMs: number;
   private readonly shutdownGraceMs: number;
+  private readonly maxJobsPerCycle: number;
+  private readonly maxEmailsPerCycle: number;
 
   private running = false;
   private shuttingDown = false;
@@ -41,6 +45,8 @@ export class WorkerLifecycleController {
     this.deps = deps;
     this.pollIntervalMs = deps.pollIntervalMs ?? 2000;
     this.shutdownGraceMs = deps.shutdownGraceMs ?? 25_000;
+    this.maxJobsPerCycle = deps.maxJobsPerCycle ?? 5;
+    this.maxEmailsPerCycle = deps.maxEmailsPerCycle ?? 10;
   }
 
   public isRunning(): boolean {
@@ -98,18 +104,26 @@ export class WorkerLifecycleController {
     while (this.running) {
       try {
         let processed = true;
-        while (processed && this.running) {
+        let jobBatchCount = 0;
+        while (processed && this.running && jobBatchCount < this.maxJobsPerCycle) {
           processed = await this.runTracked(() => this.deps.processNextJob());
-          if (processed && this.running) {
-            this.deps.onWorkCompleted?.();
+          if (processed) {
+            jobBatchCount += 1;
+            if (this.running) {
+              this.deps.onWorkCompleted?.();
+            }
           }
         }
 
         let emailProcessed = true;
-        while (emailProcessed && this.running) {
+        let emailBatchCount = 0;
+        while (emailProcessed && this.running && emailBatchCount < this.maxEmailsPerCycle) {
           emailProcessed = await this.runTracked(() => this.deps.processNextEmail());
-          if (emailProcessed && this.running) {
-            this.deps.onWorkCompleted?.();
+          if (emailProcessed) {
+            emailBatchCount += 1;
+            if (this.running) {
+              this.deps.onWorkCompleted?.();
+            }
           }
         }
 

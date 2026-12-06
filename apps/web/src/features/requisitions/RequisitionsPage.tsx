@@ -80,7 +80,7 @@ function RequisitionSummaryStrip({
         </div>
         <div className="col-span-2 px-4 py-3 sm:col-span-1 sm:px-5 sm:py-3.5">
           <dt className="flex items-center gap-1.5 text-xs font-medium text-fg-subtle">
-            <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-accent-solid" />
+            <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-accent" />
             <span>Closed / Filled</span>
           </dt>
           <dd className="mt-1 tabular text-xl font-semibold text-fg sm:text-2xl">

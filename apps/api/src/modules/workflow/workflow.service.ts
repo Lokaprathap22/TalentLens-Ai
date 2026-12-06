@@ -340,64 +340,64 @@ export function createWorkflowService(
         client: detail.requisition.client,
         resume: detail.resume
           ? {
-              id: detail.resume.id,
-              fileName: detail.resume.fileName,
-              fileType: detail.resume.fileType,
-              sizeBytes: Number(detail.resume.sizeBytes),
-              uploadedAt: detail.resume.uploadedAt.toISOString(),
-            }
+            id: detail.resume.id,
+            fileName: detail.resume.fileName,
+            fileType: detail.resume.fileType,
+            sizeBytes: Number(detail.resume.sizeBytes),
+            uploadedAt: detail.resume.uploadedAt.toISOString(),
+          }
           : {
-              id: '',
-              fileName: '',
-              fileType: '',
-              sizeBytes: 0,
-              uploadedAt: '',
-            },
+            id: '',
+            fileName: '',
+            fileType: '',
+            sizeBytes: 0,
+            uploadedAt: '',
+          },
         hasInspectedOriginalResume: detail.hasInspectedOriginalResume,
         consent: detail.consent
           ? {
-              id: detail.consent.id,
-              status: detail.consent.status,
-              policyVersion: detail.consent.policyVersion,
-              capturedAt: detail.consent.capturedAt.toISOString(),
-            }
+            id: detail.consent.id,
+            status: detail.consent.status,
+            policyVersion: detail.consent.policyVersion,
+            capturedAt: detail.consent.capturedAt.toISOString(),
+          }
           : null,
         consentInvitation: detail.consentInvitation ?? null,
         assessment: detail.assessment
           ? {
-              id: detail.assessment.id,
-              status: detail.assessment.status,
-              score: detail.assessment.score,
-              coverage: detail.assessment.coverage,
-              isComplete: detail.assessment.status === 'COMPLETE',
-              formulaVersion: detail.assessment.formulaVersion,
-              criteria: detail.assessment.criteria,
-            }
+            id: detail.assessment.id,
+            status: detail.assessment.status,
+            score: detail.assessment.score,
+            coverage: detail.assessment.coverage,
+            isComplete: detail.assessment.status === 'COMPLETE',
+            formulaVersion: detail.assessment.formulaVersion,
+            criteria: detail.assessment.criteria,
+          }
           : null,
         review: detail.review
           ? {
-              id: detail.review.id,
-              decision: detail.review.decision,
-              reviewedAt: detail.review.reviewedAt.toISOString(),
-              reviewerId: detail.review.reviewerId,
-              notesInternal: detail.review.notesInternal,
-            }
+            id: detail.review.id,
+            decision: detail.review.decision,
+            reviewedAt: detail.review.reviewedAt.toISOString(),
+            reviewerId: detail.review.reviewerId,
+            notesInternal: detail.review.notesInternal,
+          }
           : null,
         shortlist: detail.shortlist
           ? {
-              id: detail.shortlist.id,
-              shortlistedById: detail.shortlist.shortlistedById,
-              shortlistedAt: detail.shortlist.shortlistedAt.toISOString(),
-              notesInternal: detail.shortlist.notesInternal,
-            }
+            id: detail.shortlist.id,
+            shortlistedById: detail.shortlist.shortlistedById,
+            shortlistedAt: detail.shortlist.shortlistedAt.toISOString(),
+            notesInternal: detail.shortlist.notesInternal,
+          }
           : null,
         submission: detail.submission
           ? {
-              id: detail.submission.id,
-              status: detail.submission.status,
-              submittedAt: detail.submission.submittedAt.toISOString(),
-              submittedById: detail.submission.submittedById,
-            }
+            id: detail.submission.id,
+            status: detail.submission.status,
+            submittedAt: detail.submission.submittedAt.toISOString(),
+            submittedById: detail.submission.submittedById,
+          }
           : null,
         clientFeedback: detail.clientFeedback.map((f) => ({
           id: f.id,
@@ -409,21 +409,21 @@ export function createWorkflowService(
         })),
         interviews: detail.interviews
           ? detail.interviews.map((ip) => ({
-              id: ip.id,
-              submissionId: ip.submissionId,
-              requisitionId: ip.requisitionId,
-              proposerUserId: ip.proposerUserId,
-              proposerRole: ip.proposerRole,
-              startAt: ip.startAt.toISOString(),
-              endAt: ip.endAt.toISOString(),
-              timezone: ip.timezone,
-              format: ip.format,
-              status: ip.status,
-              reason: ip.reason,
-              expiresAt: null,
-              createdAt: ip.createdAt.toISOString(),
-              updatedAt: ip.updatedAt.toISOString(),
-            }))
+            id: ip.id,
+            submissionId: ip.submissionId,
+            requisitionId: ip.requisitionId,
+            proposerUserId: ip.proposerUserId,
+            proposerRole: ip.proposerRole,
+            startAt: ip.startAt.toISOString(),
+            endAt: ip.endAt.toISOString(),
+            timezone: ip.timezone,
+            format: ip.format,
+            status: ip.status,
+            reason: ip.reason,
+            expiresAt: null,
+            createdAt: ip.createdAt.toISOString(),
+            updatedAt: ip.updatedAt.toISOString(),
+          }))
           : [],
       };
     },
@@ -622,11 +622,11 @@ export function createWorkflowService(
 
       const expectedNoticeWithCandidateCode = detail.candidate?.candidateCode
         ? generateConsentNotice({
-            organizationName,
-            requisitionTitle: requisition.title,
-            clientName,
-            candidateCode: detail.candidate.candidateCode,
-          }).noticeTextHash.toLowerCase()
+          organizationName,
+          requisitionTitle: requisition.title,
+          clientName,
+          candidateCode: detail.candidate.candidateCode,
+        }).noticeTextHash.toLowerCase()
         : null;
       const expectedNoticeWithoutCandidateCode = generateConsentNotice({
         organizationName,
@@ -766,9 +766,9 @@ export function createWorkflowService(
         },
         latestDecision: r.latestDecision
           ? {
-              decision: r.latestDecision.decision,
-              createdAt: r.latestDecision.createdAt.toISOString(),
-            }
+            decision: r.latestDecision.decision,
+            createdAt: r.latestDecision.createdAt.toISOString(),
+          }
           : null,
       }));
     },
@@ -859,7 +859,7 @@ export function createWorkflowService(
       return {
         id: result.id,
         submissionId,
-        requisitionId: '',
+        requisitionId: result.requisitionId ?? '',
         proposerUserId: principal.userId,
         proposerRole: principal.role,
         startAt: result.startAt.toISOString(),
@@ -939,16 +939,16 @@ export function createWorkflowService(
       const includeInactive = principal.role === 'RECRUITER' && options?.includeInactive === true;
       const records = includeInactive
         ? await repository.listAuthorizedClients(
-            principal.organizationId,
-            principal.userId,
-            principal.role,
-            { includeInactive: true },
-          )
+          principal.organizationId,
+          principal.userId,
+          principal.role,
+          { includeInactive: true },
+        )
         : await repository.listAuthorizedClients(
-            principal.organizationId,
-            principal.userId,
-            principal.role,
-          );
+          principal.organizationId,
+          principal.userId,
+          principal.role,
+        );
 
       return records.map((c) => ({
         id: c.id,
@@ -956,15 +956,15 @@ export function createWorkflowService(
         status: c.status,
         ...(c.createdAt !== undefined
           ? {
-              createdAt:
-                c.createdAt instanceof Date ? c.createdAt.toISOString() : String(c.createdAt),
-            }
+            createdAt:
+              c.createdAt instanceof Date ? c.createdAt.toISOString() : String(c.createdAt),
+          }
           : {}),
         ...(c.updatedAt !== undefined
           ? {
-              updatedAt:
-                c.updatedAt instanceof Date ? c.updatedAt.toISOString() : String(c.updatedAt),
-            }
+            updatedAt:
+              c.updatedAt instanceof Date ? c.updatedAt.toISOString() : String(c.updatedAt),
+          }
           : {}),
         ...(c.membershipId !== undefined ? { membershipId: c.membershipId } : {}),
         ...(c.membershipRole !== undefined ? { membershipRole: c.membershipRole } : {}),

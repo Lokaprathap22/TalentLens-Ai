@@ -66,9 +66,9 @@ export interface UseCandidateDetailResult {
   isTimelineLoading: boolean;
   triggerAssessment: () => Promise<void>;
   inspectOriginalFile: () => Promise<void>;
-  recordReview: (decision: ReviewDecision, notesInternal?: string) => Promise<void>;
-  shortlist: (notesInternal?: string) => Promise<void>;
-  submitToClient: () => Promise<void>;
+  recordReview: (decision: ReviewDecision, notesInternal?: string) => Promise<boolean>;
+  shortlist: (notesInternal?: string) => Promise<boolean>;
+  submitToClient: () => Promise<boolean>;
   proposeInterview: (input: {
     startAt: string;
     endAt?: string | undefined;
@@ -364,10 +364,10 @@ export function useCandidateDetail(
   }, [candidateId, requisitionId]);
 
   const recordReview = useCallback(
-    async (decision: ReviewDecision, notesInternal?: string) => {
+    async (decision: ReviewDecision, notesInternal?: string): Promise<boolean> => {
       const trimmedCandId = candidateId?.trim();
       const trimmedReqId = requisitionId.trim();
-      if (!trimmedCandId || !trimmedReqId) return;
+      if (!trimmedCandId || !trimmedReqId) return false;
 
       setIsSubmittingReview(true);
       setReviewError(null);
@@ -379,11 +379,13 @@ export function useCandidateDetail(
         if (timeline) {
           void loadTimeline();
         }
+        return true;
       } catch (err: unknown) {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current) return false;
         setReviewError(
           resolveCandidateErrorMessage(err, 'Failed to record recruiter review. Please try again.'),
         );
+        return false;
       } finally {
         if (mountedRef.current) {
           setIsSubmittingReview(false);
@@ -394,10 +396,10 @@ export function useCandidateDetail(
   );
 
   const shortlist = useCallback(
-    async (notesInternal?: string) => {
+    async (notesInternal?: string): Promise<boolean> => {
       const trimmedCandId = candidateId?.trim();
       const trimmedReqId = requisitionId.trim();
-      if (!trimmedCandId || !trimmedReqId) return;
+      if (!trimmedCandId || !trimmedReqId) return false;
 
       setIsShortlisting(true);
       setShortlistError(null);
@@ -409,14 +411,16 @@ export function useCandidateDetail(
         if (timeline) {
           void loadTimeline();
         }
+        return true;
       } catch (err: unknown) {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current) return false;
         setShortlistError(
           resolveCandidateErrorMessage(
             err,
             'Failed to shortlist candidate. Please verify review and consent requirements.',
           ),
         );
+        return false;
       } finally {
         if (mountedRef.current) {
           setIsShortlisting(false);
@@ -426,10 +430,10 @@ export function useCandidateDetail(
     [candidateId, requisitionId, reload, timeline, loadTimeline],
   );
 
-  const submitToClient = useCallback(async () => {
+  const submitToClient = useCallback(async (): Promise<boolean> => {
     const trimmedCandId = candidateId?.trim();
     const trimmedReqId = requisitionId.trim();
-    if (!trimmedCandId || !trimmedReqId) return;
+    if (!trimmedCandId || !trimmedReqId) return false;
 
     setIsSubmittingToClient(true);
     setSubmissionError(null);
@@ -440,14 +444,16 @@ export function useCandidateDetail(
       if (timeline) {
         void loadTimeline();
       }
+      return true;
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       setSubmissionError(
         resolveCandidateErrorMessage(
           err,
           'Failed to submit candidate to client. Please verify shortlist, consent, and inspection prerequisites.',
         ),
       );
+      return false;
     } finally {
       if (mountedRef.current) {
         setIsSubmittingToClient(false);

@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AuthProvider } from '../../app/auth.js';
@@ -118,11 +119,13 @@ const MOCK_RESPONSE: ListInterviewsResponse = {
 function renderInterviewsPage(user: AuthenticatedUser = RECRUITER_USER): ReturnType<typeof render> {
   const workspace = createAuthenticatedWorkspace(user);
   return render(
-    <AuthProvider>
-      <WorkspaceProvider value={workspace}>
-        <InterviewsPage />
-      </WorkspaceProvider>
-    </AuthProvider>,
+    <MemoryRouter>
+      <AuthProvider>
+        <WorkspaceProvider value={workspace}>
+          <InterviewsPage />
+        </WorkspaceProvider>
+      </AuthProvider>
+    </MemoryRouter>,
   );
 }
 

@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { useAuthOptional } from '../../app/auth.js';
 import { LogoMark, Wordmark } from '../../components/brand.js';
@@ -512,12 +512,12 @@ function RequisitionsCard({
       header: 'Requisition',
       cell: (row) => (
         <div>
-          <a
-            href={`/requisitions/${row.id}`}
+          <Link
+            to={`/requisitions/${row.id}`}
             className="font-medium text-fg hover:text-accent hover:underline"
           >
             {row.title}
-          </a>
+          </Link>
           <p className="text-xs text-fg-subtle">{row.clientName}</p>
         </div>
       ),
@@ -1298,10 +1298,10 @@ export function DashboardPage(): React.JSX.Element {
     return (
       <div className="flex min-h-dvh flex-col bg-canvas">
         {/* Client Portal Header */}
-        <header className="border-b border-border bg-surface px-4 sm:px-6 lg:px-8">
-          <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4">
-            <div className="flex items-center gap-6">
-              <div className="flex items-center gap-3">
+        <header className="border-b border-border bg-surface px-4 py-2.5 sm:px-6 lg:px-8">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              <div className="flex items-center gap-2.5">
                 <LogoMark className="size-8" />
                 <div className="flex items-baseline gap-2">
                   <Wordmark className="text-base text-fg" />
@@ -1311,34 +1311,40 @@ export function DashboardPage(): React.JSX.Element {
                 </div>
               </div>
 
-              <nav className="flex items-center gap-2" aria-label="Client Portal Sections">
-                <a
-                  href="/dashboard"
+              <nav className="flex flex-wrap items-center gap-1.5" aria-label="Client Portal Sections">
+                <Link
+                  to="/dashboard"
                   aria-current="page"
                   className="rounded-md bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent-fg"
                 >
                   Dashboard
-                </a>
-                <a
-                  href="/client-portal"
+                </Link>
+                <Link
+                  to="/client-portal"
                   className="rounded-md px-3 py-1.5 text-xs font-medium text-fg-muted hover:bg-surface-muted hover:text-fg"
                 >
                   Submissions
-                </a>
-                <a
-                  href="/interviews"
+                </Link>
+                <Link
+                  to="/interviews"
                   className="rounded-md px-3 py-1.5 text-xs font-medium text-fg-muted hover:bg-surface-muted hover:text-fg"
                 >
                   Interviews
-                </a>
+                </Link>
+                <Link
+                  to="/settings"
+                  className="rounded-md px-3 py-1.5 text-xs font-medium text-fg-muted hover:bg-surface-muted hover:text-fg"
+                >
+                  Settings
+                </Link>
               </nav>
             </div>
 
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-3">
               <div className="hidden md:flex items-center gap-2 text-right">
-                <Avatar name={user?.email ?? ''} size="sm" />
+                <Avatar name={user?.name || user?.email || ''} size="sm" />
                 <div>
-                  <p className="text-xs font-medium text-fg">{user?.email}</p>
+                  <p className="text-xs font-medium text-fg">{user?.name || user?.email}</p>
                   <p className="text-2xs text-fg-subtle">Hiring Manager</p>
                 </div>
               </div>
@@ -1417,11 +1423,10 @@ export function DashboardPage(): React.JSX.Element {
                     type="button"
                     aria-pressed={activePreview === mode.id}
                     onClick={() => setPreviewState(mode.id)}
-                    className={`rounded-xs px-2 py-1 font-medium transition-colors ${
-                      activePreview === mode.id
-                        ? 'bg-accent-soft text-accent-fg'
-                        : 'text-fg-subtle hover:text-fg'
-                    }`}
+                    className={`rounded-xs px-2 py-1 font-medium transition-colors ${activePreview === mode.id
+                      ? 'bg-accent-soft text-accent-fg'
+                      : 'text-fg-subtle hover:text-fg'
+                      }`}
                   >
                     {mode.label}
                   </button>

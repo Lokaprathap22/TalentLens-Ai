@@ -13,7 +13,7 @@ import {
   ThumbsUp,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 
 import { Badge } from '../../components/ui/badge.js';
@@ -194,6 +194,35 @@ function ClientSubmissionReviewModalContent({
   interviewError = null,
 }: ClientSubmissionReviewModalProps): React.JSX.Element {
   const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const timezoneOptions = Array.from(
+    new Set([
+      localTz,
+      'UTC',
+      'America/New_York',
+      'America/Chicago',
+      'America/Denver',
+      'America/Los_Angeles',
+      'Europe/London',
+      'Europe/Paris',
+      'Asia/Kolkata',
+      'Asia/Tokyo',
+    ]),
+  );
+
+  useEffect(() => {
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !isSubmittingFeedback && !isInterviewLoading) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      previouslyFocused?.focus();
+    };
+  }, [onClose, isSubmittingFeedback, isInterviewLoading]);
 
   const getDefaultDateTime = (): string => {
     const d = new Date();
@@ -281,6 +310,11 @@ function ClientSubmissionReviewModalContent({
       aria-modal="true"
       aria-labelledby="client-review-title"
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overflow-y-auto"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isSubmittingFeedback && !isInterviewLoading) {
+          onClose();
+        }
+      }}
     >
       <div className="relative w-full max-w-3xl rounded-xl border border-border bg-surface shadow-2xl my-8 overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
@@ -381,8 +415,33 @@ function ClientSubmissionReviewModalContent({
                             <Badge tone="neutral">{criterion.requirementType}</Badge>
                             <Badge tone="accent">{criterion.category}</Badge>
                           </div>
-                          <Badge tone={criterion.status === 'MET' ? 'success' : 'neutral'} dot>
-                            {criterion.status}
+                          <Badge
+                            tone={
+                              criterion.status === 'MATCH' || criterion.status === 'MET'
+                                ? 'success'
+                                : criterion.status === 'PARTIAL' ||
+                                    criterion.status === 'UNCERTAIN' ||
+                                    criterion.status === 'UNVERIFIED'
+                                  ? 'warning'
+                                  : criterion.status === 'NOT_FOUND'
+                                    ? 'danger'
+                                    : 'neutral'
+                            }
+                            dot
+                          >
+                            {criterion.status === 'MATCH' || criterion.status === 'MET'
+                              ? 'Match'
+                              : criterion.status === 'PARTIAL'
+                                ? 'Partial'
+                                : criterion.status === 'NOT_FOUND'
+                                  ? 'Not Found'
+                                  : criterion.status === 'UNCERTAIN'
+                                    ? 'Uncertain'
+                                    : criterion.status === 'UNVERIFIED'
+                                      ? 'Unverified'
+                                      : criterion.status === 'NOT_ASSESSED'
+                                        ? 'Not Assessed'
+                                        : criterion.status}
                           </Badge>
                         </div>
 
@@ -699,25 +758,35 @@ function ClientSubmissionReviewModalContent({
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div className="space-y-1">
-                          <label className="text-xs font-medium text-fg block">
+                          <label
+                            htmlFor="client-interview-datetime"
+                            className="text-xs font-medium text-fg block"
+                          >
                             Date & Start Time
                           </label>
                           <input
+                            id="client-interview-datetime"
                             type="datetime-local"
                             value={interviewDatetime}
                             onChange={(e) => setInterviewDatetime(e.target.value)}
                             required
-                            className="w-full rounded-md border border-border bg-surface px-2.5 py-1.5 text-xs text-fg focus:border-accent focus:outline-none"
+                            className="w-full rounded-md border border-border bg-surface px-2.5 py-1.5 text-xs text-fg focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus"
                           />
                         </div>
 
                         <div className="grid grid-cols-2 gap-2">
                           <div className="space-y-1">
-                            <label className="text-xs font-medium text-fg block">Duration</label>
+                            <label
+                              htmlFor="client-interview-duration"
+                              className="text-xs font-medium text-fg block"
+                            >
+                              Duration
+                            </label>
                             <select
+                              id="client-interview-duration"
                               value={interviewDuration}
                               onChange={(e) => setInterviewDuration(Number(e.target.value))}
-                              className="w-full rounded-md border border-border bg-surface px-2.5 py-1.5 text-xs text-fg focus:border-accent focus:outline-none"
+                              className="w-full rounded-md border border-border bg-surface px-2.5 py-1.5 text-xs text-fg focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus"
                             >
                               <option value={30}>30 mins</option>
                               <option value={45}>45 mins</option>
@@ -726,22 +795,23 @@ function ClientSubmissionReviewModalContent({
                             </select>
                           </div>
                           <div className="space-y-1">
-                            <label className="text-xs font-medium text-fg block">Timezone</label>
+                            <label
+                              htmlFor="client-interview-timezone"
+                              className="text-xs font-medium text-fg block"
+                            >
+                              Timezone
+                            </label>
                             <select
+                              id="client-interview-timezone"
                               value={interviewTimezone}
                               onChange={(e) => setInterviewTimezone(e.target.value)}
-                              className="w-full rounded-md border border-border bg-surface px-2.5 py-1.5 text-xs text-fg focus:border-accent focus:outline-none"
+                              className="w-full rounded-md border border-border bg-surface px-2.5 py-1.5 text-xs text-fg focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus"
                             >
-                              <option value={localTz}>{localTz}</option>
-                              <option value="UTC">UTC</option>
-                              <option value="America/New_York">America/New_York</option>
-                              <option value="America/Chicago">America/Chicago</option>
-                              <option value="America/Denver">America/Denver</option>
-                              <option value="America/Los_Angeles">America/Los_Angeles</option>
-                              <option value="Europe/London">Europe/London</option>
-                              <option value="Europe/Paris">Europe/Paris</option>
-                              <option value="Asia/Kolkata">Asia/Kolkata</option>
-                              <option value="Asia/Tokyo">Asia/Tokyo</option>
+                              {timezoneOptions.map((tz) => (
+                                <option key={tz} value={tz}>
+                                  {tz}
+                                </option>
+                              ))}
                             </select>
                           </div>
                         </div>
@@ -749,16 +819,17 @@ function ClientSubmissionReviewModalContent({
 
                       {/* Format */}
                       <div className="space-y-1">
-                        <label className="text-xs font-medium text-fg block">Format</label>
-                        <div className="flex gap-2">
+                        <span className="text-xs font-medium text-fg block">Format</span>
+                        <div className="flex gap-2" role="group" aria-label="Interview format">
                           {(['VIDEO', 'PHONE', 'IN_PERSON'] as const).map((fmt) => (
                             <button
                               key={fmt}
                               type="button"
+                              aria-pressed={interviewFormat === fmt}
                               onClick={() => setInterviewFormat(fmt)}
                               className={`px-3 py-1 rounded text-xs font-medium border transition-colors ${
                                 interviewFormat === fmt
-                                  ? 'border-accent bg-accent/20 text-accent font-semibold'
+                                  ? 'border-accent bg-accent-soft text-accent-fg font-semibold'
                                   : 'border-border bg-surface text-fg-subtle hover:text-fg'
                               }`}
                             >
@@ -769,16 +840,20 @@ function ClientSubmissionReviewModalContent({
                       </div>
 
                       <div className="space-y-1">
-                        <label className="text-xs font-medium text-fg block">
+                        <label
+                          htmlFor="client-interview-notes"
+                          className="text-xs font-medium text-fg block"
+                        >
                           Notes for Recruiter (optional)
                         </label>
                         <input
+                          id="client-interview-notes"
                           type="text"
                           value={interviewNotes}
                           onChange={(e) => setInterviewNotes(e.target.value)}
                           maxLength={500}
                           placeholder="e.g. Hiring manager and tech lead will attend..."
-                          className="w-full rounded-md border border-border bg-surface px-2.5 py-1.5 text-xs text-fg focus:border-accent focus:outline-none"
+                          className="w-full rounded-md border border-border bg-surface px-2.5 py-1.5 text-xs text-fg focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus"
                         />
                       </div>
 
@@ -854,7 +929,11 @@ function ClientSubmissionReviewModalContent({
                         Please provide a mandatory reason (minimum 3 characters) for declining this
                         proposal.
                       </p>
+                      <label htmlFor="client-interview-decline-reason" className="sr-only">
+                        Reason for declining interview proposal
+                      </label>
                       <textarea
+                        id="client-interview-decline-reason"
                         value={rejectionReason}
                         onChange={(e) => {
                           setRejectionReason(e.target.value);
@@ -863,7 +942,7 @@ function ClientSubmissionReviewModalContent({
                         rows={2}
                         maxLength={500}
                         placeholder="e.g. Schedule conflict with client team, requesting an afternoon slot instead..."
-                        className="w-full rounded-md border border-border bg-surface p-2 text-xs text-fg focus:border-danger focus:outline-none"
+                        className="w-full rounded-md border border-border bg-surface p-2 text-xs text-fg focus:border-danger focus:outline-none focus:ring-2 focus:ring-danger"
                       />
                       {rejectionValidationError ? (
                         <p className="text-xs text-danger">{rejectionValidationError}</p>
@@ -940,7 +1019,9 @@ function ClientSubmissionReviewModalContent({
                             </div>
                           ) : null}
 
-                          {canModifyInterviews && iv.status === 'PROPOSED' ? (
+                          {canModifyInterviews &&
+                          iv.status === 'PROPOSED' &&
+                          iv.proposerRole !== 'CLIENT_HIRING_MANAGER' ? (
                             <div className="flex items-center gap-2 pt-1 border-t border-border/40">
                               {onAcceptInterview ? (
                                 <Button

@@ -55,7 +55,7 @@ function SearchPanel({ onClose }: { onClose: () => void }): React.JSX.Element {
         <EmptyState
           icon={SearchX}
           title="No matching pages"
-          description="Candidate, requisition and client search will arrive with the API integration."
+          description="Try another page name or navigate directly from the workspace sidebar."
         />
       ) : (
         <ul className="-mx-2" aria-live="polite">

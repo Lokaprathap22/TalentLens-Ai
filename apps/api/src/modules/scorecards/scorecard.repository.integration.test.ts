@@ -817,7 +817,7 @@ describe.skipIf(!RUN_INTEGRATION)('scorecard repository — PostgreSQL 17 integr
             criteria: [
               {
                 id: criterionId,
-                label: 'Post-Race Mutated Label',
+                label: 'Concurrent Mutated Label',
                 description: 'Attempted concurrent mutation',
                 category: 'SKILL',
                 requirementType: 'MUST_HAVE',

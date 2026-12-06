@@ -584,7 +584,7 @@ export function createScorecardRepository(
             if (input.criteria) {
               const existingCriteria = await transaction.scorecardCriterion.findMany({
                 where: { scorecardVersionId: scorecardId },
-                select: { id: true, key: true, ruleJson: true },
+                select: { id: true, key: true, label: true, ruleJson: true },
               });
               const existingById = new Map(
                 existingCriteria.map((criterion) => [criterion.id, criterion]),
@@ -646,6 +646,22 @@ export function createScorecardRepository(
                   if (criterion.id !== undefined) {
                     const existing = existingById.get(criterion.id);
                     const existingRule = existing ? jsonRecord(existing.ruleJson) : {};
+                    const existingDesc =
+                      typeof existingRule['description'] === 'string'
+                        ? existingRule['description']
+                        : '';
+                    const textChanged =
+                      existing !== undefined &&
+                      (existing.label !== criterion.label || existingDesc !== criterion.description);
+                    const existingEvidence =
+                      existingRule['evidence'] && typeof existingRule['evidence'] === 'object'
+                        ? (existingRule['evidence'] as Record<string, unknown>)
+                        : undefined;
+                    const resolvedEvidence = criterion.evidence
+                      ? criterion.evidence
+                      : textChanged && existingEvidence
+                        ? { ...existingEvidence, verificationStatus: 'UNVERIFIED' }
+                        : existingEvidence;
                     await transaction.scorecardCriterion.updateMany({
                       where: { id: criterion.id, scorecardVersionId: scorecardId },
                       data: {
@@ -657,7 +673,7 @@ export function createScorecardRepository(
                         ruleJson: jsonInput({
                           ...existingRule,
                           description: criterion.description,
-                          ...(criterion.evidence ? { evidence: criterion.evidence } : {}),
+                          ...(resolvedEvidence ? { evidence: resolvedEvidence } : {}),
                         }),
                         active: criterion.active,
                         displayOrder: criterion.displayOrder,

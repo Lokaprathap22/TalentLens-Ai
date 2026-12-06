@@ -232,6 +232,7 @@ export interface ClientSubmissionDetailDto {
   }>;
   interviews?: Array<{
     id: string;
+    proposerRole?: string | undefined;
     startAt: string;
     endAt: string;
     timezone: string;

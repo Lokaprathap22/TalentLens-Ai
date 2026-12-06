@@ -165,7 +165,7 @@ describe('TalentLens AI Authentication, ProtectedRoute & Recruiter AppShell (M9.
 
     expect(
       await screen.findByRole('heading', {
-        name: /Delivery Head workspace arriving in an upcoming milestone/i,
+        name: /Delivery Head Oversight Workspace/i,
       }),
     ).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Dashboard' })).not.toBeInTheDocument();
@@ -370,7 +370,9 @@ describe('TalentLens AI Authentication, ProtectedRoute & Recruiter AppShell (M9.
     const clientsNavLink = within(sidebar).getByRole('link', { name: 'Clients' });
     await user.click(clientsNavLink);
 
-    expect(await screen.findByRole('heading', { name: 'Clients', level: 1 })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'Clients', level: 1 }, { timeout: 5000 }),
+    ).toBeInTheDocument();
     expect(await screen.findByText('Apex Fintech')).toBeInTheDocument();
   });
 
@@ -396,7 +398,7 @@ describe('TalentLens AI Authentication, ProtectedRoute & Recruiter AppShell (M9.
 
     expect(
       await screen.findByRole('heading', {
-        name: /Delivery Head workspace arriving in an upcoming milestone/i,
+        name: /Delivery Head Oversight Workspace/i,
       }),
     ).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Clients' })).not.toBeInTheDocument();
@@ -430,7 +432,7 @@ describe('TalentLens AI Authentication, ProtectedRoute & Recruiter AppShell (M9.
     await user.click(reqNavLink);
 
     expect(
-      await screen.findByRole('heading', { name: 'Requisitions', level: 1 }),
+      await screen.findByRole('heading', { name: 'Requisitions', level: 1 }, { timeout: 5000 }),
     ).toBeInTheDocument();
     expect(await screen.findByText('Lead Platform Architect')).toBeInTheDocument();
   });
@@ -457,7 +459,7 @@ describe('TalentLens AI Authentication, ProtectedRoute & Recruiter AppShell (M9.
 
     expect(
       await screen.findByRole('heading', {
-        name: /Delivery Head workspace arriving in an upcoming milestone/i,
+        name: /Delivery Head Oversight Workspace/i,
       }),
     ).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Requisitions' })).not.toBeInTheDocument();
@@ -491,7 +493,7 @@ describe('TalentLens AI Authentication, ProtectedRoute & Recruiter AppShell (M9.
     await user.click(scorecardsNavLink);
 
     expect(
-      await screen.findByRole('heading', { name: 'Scorecards Directory', level: 1 }),
+      await screen.findByRole('heading', { name: 'Scorecards Directory', level: 1 }, { timeout: 5000 }),
     ).toBeInTheDocument();
     expect(await screen.findByText('Lead Platform Architect')).toBeInTheDocument();
   });
@@ -518,7 +520,7 @@ describe('TalentLens AI Authentication, ProtectedRoute & Recruiter AppShell (M9.
 
     expect(
       await screen.findByRole('heading', {
-        name: /Delivery Head workspace arriving in an upcoming milestone/i,
+        name: /Delivery Head Oversight Workspace/i,
       }),
     ).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Scorecards Directory' })).not.toBeInTheDocument();

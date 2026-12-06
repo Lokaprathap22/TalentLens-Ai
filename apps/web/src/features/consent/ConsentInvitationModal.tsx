@@ -87,7 +87,11 @@ export function ConsentInvitationModal({
   return (
     <Dialog
       open={open}
-      onClose={handleClose}
+      onClose={() => {
+        if (status !== 'submitting') {
+          handleClose();
+        }
+      }}
       title={status === 'success' ? 'Consent Invitation Dispatched' : 'Issue Consent Invitation'}
       description={
         status === 'success'
@@ -146,16 +150,36 @@ export function ConsentInvitationModal({
             <div className="rounded-md border border-border bg-bg-subtle p-3.5 space-y-2 text-xs">
               <div className="flex items-center gap-1.5 font-semibold text-fg">
                 <Mail className="h-4 w-4 text-accent" />
-                <span>Email Invitation Dispatched</span>
+                <span>
+                  {invitation.deliveryStatus === 'FAILED' ||
+                  invitation.deliveryStatus === 'NOT_CONFIGURED'
+                    ? 'Email Delivery Attention Required'
+                    : 'Email Invitation Dispatched'}
+                </span>
               </div>
               <p className="text-fg-subtle">
-                A secure, single-use authorization link has been sent directly to{' '}
-                <span className="font-semibold text-fg">{invitation.email}</span>.
+                {invitation.deliveryStatus === 'FAILED' ||
+                invitation.deliveryStatus === 'NOT_CONFIGURED' ? (
+                  <>
+                    The consent invitation for{' '}
+                    <span className="font-semibold text-fg">{invitation.email}</span> was recorded,
+                    but automated email delivery reported{' '}
+                    <span className="font-semibold text-danger">
+                      {invitation.deliveryStatus.toLowerCase().replace(/_/g, ' ')}
+                    </span>
+                    {invitation.deliveryError ? `: ${invitation.deliveryError}` : '.'}
+                  </>
+                ) : (
+                  <>
+                    A secure, single-use authorization link has been sent directly to{' '}
+                    <span className="font-semibold text-fg">{invitation.email}</span>.
+                  </>
+                )}
               </p>
               <div className="flex items-center justify-between pt-1 border-t border-border/50 text-[11px] text-fg-muted">
                 <span>Delivery Status:</span>
                 <span className="font-medium text-fg capitalize">
-                  {invitation.deliveryStatus.toLowerCase()}
+                  {invitation.deliveryStatus.toLowerCase().replace(/_/g, ' ')}
                 </span>
               </div>
             </div>

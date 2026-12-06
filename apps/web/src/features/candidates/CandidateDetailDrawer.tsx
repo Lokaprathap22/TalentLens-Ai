@@ -20,13 +20,21 @@ export function CandidateDetailDrawer({
 }: CandidateDetailDrawerProps): React.JSX.Element | null {
   useEffect(() => {
     if (!open) return;
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        // Do not close the drawer if a nested modal dialog is currently open
+        const dialogs = document.querySelectorAll('[role="dialog"]');
+        if (dialogs.length > 1) return;
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      previouslyFocused?.focus();
+    };
   }, [open, onClose]);
 
   // Lock body scroll when open
@@ -57,9 +65,9 @@ export function CandidateDetailDrawer({
 
       {/* Slide-over container */}
       <div className="fixed inset-y-0 right-0 flex max-w-full pl-4 sm:pl-8 lg:pl-12">
-        <div className="flex w-screen max-w-5xl min-w-0 flex-col border-l border-border bg-bg shadow-2xl overflow-y-auto animate-in slide-in-from-right duration-200">
+        <div className="flex w-screen max-w-5xl min-w-0 flex-col border-l border-border bg-surface shadow-2xl overflow-y-auto animate-in slide-in-from-right duration-200">
           {/* Top drawer control bar */}
-          <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-bg/95 px-4 py-3 backdrop-blur-xs sm:px-6">
+          <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface/95 px-4 py-3 backdrop-blur-xs sm:px-6">
             <span className="text-xs font-semibold uppercase tracking-wider text-fg-subtle">
               Candidate Workspace &middot; Resume Inspection
             </span>
@@ -84,6 +92,7 @@ export function CandidateDetailDrawer({
           {/* Drawer content */}
           <div className="flex-1 min-w-0">
             <CandidateDetailView
+              key={candidateId}
               requisitionId={requisitionId}
               candidateId={candidateId}
               onClose={onClose}

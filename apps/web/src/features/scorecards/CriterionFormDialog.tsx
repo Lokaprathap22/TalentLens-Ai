@@ -38,7 +38,9 @@ export function CriterionFormDialog({
   const [requirementType, setRequirementType] = useState<RequirementType>(
     initialCriterion?.requirementType ?? 'MUST_HAVE',
   );
-  const [weight, setWeight] = useState<number>(initialCriterion?.weight ?? 15);
+  const [weightInput, setWeightInput] = useState<string>(
+    String(initialCriterion?.weight ?? 15),
+  );
   const [sourceQuote, setSourceQuote] = useState<string>(
     initialCriterion?.evidence?.sourceQuote ?? '',
   );
@@ -55,7 +57,8 @@ export function CriterionFormDialog({
       return;
     }
 
-    if (isNaN(weight) || weight <= 0 || weight > 100) {
+    const parsedWeight = Number(weightInput);
+    if (!weightInput.trim() || isNaN(parsedWeight) || parsedWeight <= 0 || parsedWeight > 100) {
       setError('Weight must be a positive percentage between 1% and 100%.');
       return;
     }
@@ -65,7 +68,7 @@ export function CriterionFormDialog({
       description: description.trim(),
       category,
       requirementType,
-      weight: Math.round(weight),
+      weight: Math.round(parsedWeight),
       sourceQuote: sourceQuote.trim() || undefined,
     });
     onClose();
@@ -154,9 +157,9 @@ export function CriterionFormDialog({
               type="number"
               min={1}
               max={100}
-              value={weight}
+              value={weightInput}
               onChange={(e) => {
-                setWeight(Number(e.target.value));
+                setWeightInput(e.target.value);
                 setError(null);
               }}
               required

@@ -38,7 +38,9 @@ export class DefaultWorkerEmailProvider implements EmailDispatcherProvider {
     } else if (host && host.trim().length > 0) {
       const port = parseInt(portStr, 10) || 587;
       const secure = process.env['SMTP_SECURE'] === 'true' || port === 465;
-      const requireTls = process.env['SMTP_REQUIRE_TLS'] !== 'false';
+      const rawRequireTls = process.env['SMTP_REQUIRE_TLS'];
+      const requireTls =
+        rawRequireTls === 'false' ? false : rawRequireTls === 'true' ? true : undefined;
       this.client = new SmtpClient({
         host,
         port,
@@ -425,7 +427,8 @@ export class WorkerEmailDispatcher {
               attempts = attempts + 1,
               lease_token = ${leaseToken}::uuid,
               lease_expires_at = clock_timestamp() + (${this.leaseDurationSeconds} * INTERVAL '1 second'),
-              locked_by = ${this.workerId}
+              locked_by = ${this.workerId},
+              updated_at = NOW()
           WHERE id = ${job.id}::uuid
         `);
 
@@ -509,7 +512,8 @@ export class WorkerEmailDispatcher {
             lease_token = NULL,
             lease_expires_at = NULL,
             locked_by = NULL,
-            next_attempt_at = NULL
+            next_attempt_at = NULL,
+            updated_at = NOW()
         WHERE id = ${claimed.id}::uuid
           AND lease_token = ${claimed.leaseToken}::uuid
           AND status = 'SENDING'
@@ -558,7 +562,8 @@ export class WorkerEmailDispatcher {
             lease_token = NULL,
             lease_expires_at = NULL,
             locked_by = NULL,
-            next_attempt_at = NULL
+            next_attempt_at = NULL,
+            updated_at = NOW()
         WHERE id = ${claimed.id}::uuid
           AND lease_token = ${claimed.leaseToken}::uuid
           AND status = 'SENDING'
@@ -627,7 +632,8 @@ export class WorkerEmailDispatcher {
             lease_expires_at = NULL,
             locked_by = NULL,
             last_error = NULL,
-            last_error_code = NULL
+            last_error_code = NULL,
+            updated_at = NOW()
         WHERE id = ${claimed.id}::uuid
           AND lease_token = ${claimed.leaseToken}::uuid
           AND status = 'SENDING'
@@ -680,7 +686,8 @@ export class WorkerEmailDispatcher {
             lease_token = NULL,
             lease_expires_at = NULL,
             locked_by = NULL,
-            next_attempt_at = NULL
+            next_attempt_at = NULL,
+            updated_at = NOW()
         WHERE id = ${claimed.id}::uuid
           AND lease_token = ${claimed.leaseToken}::uuid
           AND status = 'SENDING'
@@ -701,7 +708,8 @@ export class WorkerEmailDispatcher {
             lease_token = NULL,
             lease_expires_at = NULL,
             locked_by = NULL,
-            next_attempt_at = clock_timestamp() + (${backoffSeconds} * INTERVAL '1 second')
+            next_attempt_at = clock_timestamp() + (${backoffSeconds} * INTERVAL '1 second'),
+            updated_at = NOW()
         WHERE id = ${claimed.id}::uuid
           AND lease_token = ${claimed.leaseToken}::uuid
           AND status = 'SENDING'

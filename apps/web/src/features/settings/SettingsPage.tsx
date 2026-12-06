@@ -10,9 +10,11 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { Link } from 'react-router';
 
 import { useAuth } from '../../app/auth.js';
 import { useWorkspace } from '../../app/workspace.js';
+import { LogoMark, Wordmark } from '../../components/brand.js';
 import {
   Badge,
   Button,
@@ -59,6 +61,10 @@ export function SettingsPage(): React.JSX.Element {
       setProfileError('Display name cannot be blank.');
       return;
     }
+    if (trimmed.length > 200) {
+      setProfileError('Display name must be 200 characters or fewer.');
+      return;
+    }
 
     setIsSavingProfile(true);
     try {
@@ -86,9 +92,13 @@ export function SettingsPage(): React.JSX.Element {
     const errors: Record<string, string> = {};
     if (!currentPassword) {
       errors['currentPassword'] = 'Current password is required.';
+    } else if (currentPassword.length > 128) {
+      errors['currentPassword'] = 'Current password must be 128 characters or fewer.';
     }
     if (!newPassword || newPassword.length < 8) {
       errors['newPassword'] = 'New password must be at least 8 characters long.';
+    } else if (newPassword.length > 128) {
+      errors['newPassword'] = 'New password must be 128 characters or fewer.';
     }
     if (newPassword !== confirmPassword) {
       errors['confirmPassword'] = 'New passwords do not match.';
@@ -126,11 +136,13 @@ export function SettingsPage(): React.JSX.Element {
     }
   };
 
-  return (
+  const isStandalone = user.role !== 'RECRUITER';
+
+  const content = (
     <div className="space-y-6">
       <PageHeader
         title="Account Settings"
-        description="Manage your recruiter profile identity, organization workspace details, and security credentials."
+        description="Manage your profile identity, organization workspace details, and security credentials."
       />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -392,6 +404,64 @@ export function SettingsPage(): React.JSX.Element {
           </CardBody>
         </Card>
       </div>
+    </div>
+  );
+
+  if (!isStandalone) {
+    return content;
+  }
+
+  return (
+    <div className="flex min-h-dvh flex-col bg-canvas">
+      <header className="border-b border-border bg-surface px-4 py-2.5 sm:px-6 lg:px-8">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <div className="flex items-center gap-2.5">
+              <LogoMark className="size-8" />
+              <Wordmark className="text-base text-fg" />
+            </div>
+            <nav className="flex flex-wrap items-center gap-1.5" aria-label="Workspace navigation">
+              {user.role === 'CLIENT_HIRING_MANAGER' ? (
+                <>
+                  <Link
+                    to="/dashboard"
+                    className="rounded-md px-3 py-1.5 text-xs font-medium text-fg-muted hover:bg-surface-muted hover:text-fg"
+                  >
+                    Dashboard
+                  </Link>
+                  <Link
+                    to="/client-portal"
+                    className="rounded-md px-3 py-1.5 text-xs font-medium text-fg-muted hover:bg-surface-muted hover:text-fg"
+                  >
+                    Submissions
+                  </Link>
+                  <Link
+                    to="/interviews"
+                    className="rounded-md px-3 py-1.5 text-xs font-medium text-fg-muted hover:bg-surface-muted hover:text-fg"
+                  >
+                    Interviews
+                  </Link>
+                </>
+              ) : (
+                <Link
+                  to="/delivery-overview"
+                  className="rounded-md px-3 py-1.5 text-xs font-medium text-fg-muted hover:bg-surface-muted hover:text-fg"
+                >
+                  Workspace Overview
+                </Link>
+              )}
+              <Link
+                to="/settings"
+                aria-current="page"
+                className="rounded-md bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent-fg"
+              >
+                Settings
+              </Link>
+            </nav>
+          </div>
+        </div>
+      </header>
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8">{content}</main>
     </div>
   );
 }

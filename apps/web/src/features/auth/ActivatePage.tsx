@@ -58,6 +58,7 @@ export function ActivatePage(): React.JSX.Element {
     {},
   );
   const [isSuccess, setIsSuccess] = useState(false);
+  const [successLandingPath, setSuccessLandingPath] = useState<string>('/dashboard');
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -66,6 +67,8 @@ export function ActivatePage(): React.JSX.Element {
     const errors: { password?: string; confirmPassword?: string } = {};
     if (!password || password.length < 8) {
       errors.password = 'Password must be at least 8 characters long.';
+    } else if (password.length > 128) {
+      errors.password = 'Password must be 128 characters or fewer.';
     }
     if (password !== confirmPassword) {
       errors.confirmPassword = 'Passwords do not match.';
@@ -98,8 +101,11 @@ export function ActivatePage(): React.JSX.Element {
         }
       }
 
-      setIsSuccess(true);
+      setPassword('');
+      setConfirmPassword('');
       const landingPath = defaultLandingPathForRole(response.user.role);
+      setSuccessLandingPath(landingPath);
+      setIsSuccess(true);
       redirectTimerRef.current = setTimeout(() => {
         void navigate(landingPath, { replace: true });
       }, 1500);
@@ -157,7 +163,7 @@ export function ActivatePage(): React.JSX.Element {
                 </div>
               </div>
             ) : isSuccess ? (
-              <div className="text-center space-y-4 py-2">
+              <div role="status" aria-live="polite" className="text-center space-y-4 py-2">
                 <div className="mx-auto flex size-12 items-center justify-center rounded-full bg-accent-soft text-accent">
                   <Icon icon={CheckCircle2} size="lg" />
                 </div>
@@ -166,6 +172,14 @@ export function ActivatePage(): React.JSX.Element {
                   <p className="mt-1 text-sm text-fg-muted">
                     Your password has been saved securely. Redirecting to your workspace…
                   </p>
+                </div>
+                <div className="pt-2">
+                  <Link
+                    to={successLandingPath}
+                    className="inline-flex items-center justify-center rounded-md bg-accent px-4 py-2 text-sm font-medium text-on-accent shadow-xs hover:bg-accent-hover focus:outline-none focus:ring-2 focus:ring-focus"
+                  >
+                    Continue to workspace
+                  </Link>
                 </div>
               </div>
             ) : (

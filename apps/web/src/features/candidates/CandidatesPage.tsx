@@ -23,7 +23,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { useNavigate, useParams, useSearchParams } from 'react-router';
 
 import { Badge } from '../../components/ui/badge.js';
 import {
@@ -344,6 +344,11 @@ export function CandidatesPage(): React.JSX.Element {
   const { state: reqState, requisition } = useRequisitionDetail(safeRequisitionId);
 
   const [currentPage, setCurrentPage] = useState(1);
+  const [activeFilter, setActiveFilter] = useState<UseCandidatesFilter>({
+    processing: 'ALL',
+    submission: 'ALL',
+    search: '',
+  });
   const [isUploadOpen, setIsUploadOpen] = useState(false);
   const [consentModalTarget, setConsentModalTarget] = useState<{
     candidateId: string;
@@ -354,8 +359,15 @@ export function CandidatesPage(): React.JSX.Element {
     () => ({
       limit: PAGE_SIZE,
       offset: (currentPage - 1) * PAGE_SIZE,
+      ...(activeFilter.processing !== 'ALL' ? { processingStatus: activeFilter.processing } : {}),
+      ...(activeFilter.submission &&
+      activeFilter.submission !== 'ALL' &&
+      activeFilter.submission !== 'NOT_SUBMITTED'
+        ? { submissionStatus: activeFilter.submission }
+        : {}),
+      ...(activeFilter.search.trim() ? { search: activeFilter.search.trim() } : {}),
     }),
-    [currentPage],
+    [currentPage, activeFilter],
   );
 
   // Candidate directory state
@@ -372,6 +384,7 @@ export function CandidatesPage(): React.JSX.Element {
   const setFilter = useCallback(
     (patch: Partial<UseCandidatesFilter>) => {
       setCurrentPage(1);
+      setActiveFilter((prev) => ({ ...prev, ...patch }));
       rawSetFilter(patch);
     },
     [rawSetFilter],
@@ -477,9 +490,9 @@ export function CandidatesPage(): React.JSX.Element {
             title="Missing requisition"
             description="A valid requisition identifier is required to view candidates."
             action={
-              <Link to="/requisitions">
-                <Button variant="primary">Back to requisitions</Button>
-              </Link>
+              <Button variant="primary" onClick={() => navigate('/requisitions')}>
+                Back to requisitions
+              </Button>
             }
           />
         </Card>
@@ -605,7 +618,7 @@ export function CandidatesPage(): React.JSX.Element {
         }
         breadcrumbs={breadcrumbs}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="ghost"
               onClick={() => {
@@ -727,8 +740,8 @@ export function CandidatesPage(): React.JSX.Element {
                   }}
                   className={
                     isSelected
-                      ? 'rounded-full border border-primary bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
-                      : 'rounded-full border border-border bg-surface-muted px-2.5 py-0.5 text-xs font-medium text-fg-subtle transition-colors hover:border-primary/50 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
+                      ? 'rounded-full border border-accent bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-accent-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
+                      : 'rounded-full border border-border bg-surface-muted px-2.5 py-0.5 text-xs font-medium text-fg-subtle transition-colors hover:border-accent/50 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
                   }
                 >
                   {option.label}

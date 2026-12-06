@@ -197,7 +197,9 @@ function RequisitionFormDialogContent({
             type="submit"
             form={formId}
             variant="primary"
-            disabled={isSubmitting || (mode === 'create' && isNoClientsAvailable)}
+            disabled={
+              isSubmitting || (mode === 'create' && (isNoClientsAvailable || Boolean(clientsError)))
+            }
           >
             {isSubmitting
               ? mode === 'create'
@@ -214,7 +216,7 @@ function RequisitionFormDialogContent({
         {submitError ? (
           <div
             role="alert"
-            className="flex items-start gap-2.5 rounded-md border border-danger-subtle bg-danger-subtle/30 p-3 text-sm text-danger"
+            className="flex items-start gap-2.5 rounded-md border border-danger-border bg-danger-soft p-3 text-sm text-danger"
           >
             <Icon icon={AlertCircle} size="sm" className="mt-0.5 shrink-0" />
             <div className="flex-1">
@@ -224,10 +226,23 @@ function RequisitionFormDialogContent({
           </div>
         ) : null}
 
+        {clientsError ? (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-md border border-danger-border bg-danger-soft p-3 text-sm text-danger"
+          >
+            <Icon icon={AlertCircle} size="sm" className="mt-0.5 shrink-0" />
+            <div className="flex-1">
+              <p className="font-medium">Unable to load client organizations</p>
+              <p className="mt-0.5 text-xs text-fg-subtle">{clientsError}</p>
+            </div>
+          </div>
+        ) : null}
+
         {isNoClientsAvailable ? (
           <div
             role="alert"
-            className="flex items-start gap-2.5 rounded-md border border-warning-subtle bg-warning-subtle/30 p-3 text-sm text-warning"
+            className="flex items-start gap-2.5 rounded-md border border-warning-border bg-warning-soft p-3 text-sm text-warning"
           >
             <Icon icon={AlertCircle} size="sm" className="mt-0.5 shrink-0" />
             <div className="flex-1">
@@ -283,8 +298,8 @@ function RequisitionFormDialogContent({
                   </option>
                 ))}
                 {mode === 'edit' &&
-                requisition?.clientId &&
-                !activeClients.some((c) => c.id === requisition.clientId) ? (
+                  requisition?.clientId &&
+                  !activeClients.some((c) => c.id === requisition.clientId) ? (
                   <option value={requisition.clientId}>{requisition.clientName} (Current)</option>
                 ) : null}
               </Select>

@@ -11,6 +11,7 @@ export interface ScorecardCreationDialogProps {
   requisitionId: string;
   requisitionTitle: string;
   existingScorecards?: ScorecardRecord[];
+  defaultMode?: ScorecardCreationMode | undefined;
   onCreated: (scorecard: ScorecardRecord) => void;
 }
 
@@ -20,10 +21,15 @@ export function ScorecardCreationDialog({
   requisitionId,
   requisitionTitle,
   existingScorecards = [],
+  defaultMode = 'ai',
   onCreated,
 }: ScorecardCreationDialogProps): React.JSX.Element | null {
-  const [mode, setMode] = useState<ScorecardCreationMode>('ai');
-  const [cloneVersionId, setCloneVersionId] = useState<string>(existingScorecards[0]?.id ?? '');
+  const [mode, setMode] = useState<ScorecardCreationMode>(defaultMode);
+  const [selectedCloneVersionId, setSelectedCloneVersionId] = useState<string>(
+    existingScorecards[0]?.id ?? '',
+  );
+  const cloneVersionId = selectedCloneVersionId || existingScorecards[0]?.id || '';
+  const setCloneVersionId = setSelectedCloneVersionId;
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 

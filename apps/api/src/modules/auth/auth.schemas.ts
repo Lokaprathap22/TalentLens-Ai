@@ -3,7 +3,7 @@ import { z } from 'zod';
 export const loginRequestSchema = z.object({
   organization: z.string().trim().min(1).max(200),
   email: z.string().trim().email().max(320),
-  password: z.string().min(1),
+  password: z.string().min(1).max(128),
 });
 
 export type LoginRequest = z.infer<typeof loginRequestSchema>;
@@ -16,7 +16,7 @@ export const activateAccountSchema = z.object({
 export type ActivateAccountRequest = z.infer<typeof activateAccountSchema>;
 
 export const changePasswordSchema = z.object({
-  currentPassword: z.string().min(1, 'Current password is required'),
+  currentPassword: z.string().min(1, 'Current password is required').max(128),
   newPassword: z.string().min(8, 'New password must be at least 8 characters long').max(128),
 });
 

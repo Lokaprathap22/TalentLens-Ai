@@ -17,10 +17,17 @@ export function LogoMark({ className }: { className?: string }): React.JSX.Eleme
   );
 }
 
-export function Wordmark({ className }: { className?: string }): React.JSX.Element {
+export function Wordmark({
+  className,
+  surface = 'light',
+}: {
+  className?: string;
+  surface?: 'light' | 'dark';
+}): React.JSX.Element {
   return (
     <span className={cn('text-lg font-semibold tracking-tight', className)}>
-      TalentLens<span className="text-sidebar-indicator"> AI</span>
+      TalentLens
+      <span className={surface === 'dark' ? 'text-sidebar-indicator' : 'text-accent'}> AI</span>
     </span>
   );
 }

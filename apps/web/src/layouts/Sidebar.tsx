@@ -111,7 +111,7 @@ export function Sidebar({
         )}
       >
         <LogoMark />
-        {!collapsed ? <Wordmark className="text-sidebar-fg-strong" /> : null}
+        {!collapsed ? <Wordmark surface="dark" className="text-sidebar-fg-strong" /> : null}
         {onClose ? (
           <button
             type="button"

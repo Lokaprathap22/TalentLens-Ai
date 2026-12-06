@@ -100,7 +100,7 @@ EMAIL_FROM=no-reply@talentlens.ai
 ```
 
 > [!NOTE]
-> Under `NODE_ENV=development` (and `test`), the API and worker email modules automatically supply built-in development fallback keys if `EMAIL_OUTBOX_ENCRYPTION_KEY` and `EMAIL_OUTBOX_IDEMPOTENCY_SECRET` are omitted, whereas `NODE_ENV=production` or `staging` fails closed if they are missing. In development, emails fail/skip cleanly if `SMTP_HOST` is omitted or can be captured with Mailpit in Docker.
+> Under `NODE_ENV=development` (and `test`), the API and worker email modules automatically supply built-in development fallback keys if `EMAIL_OUTBOX_ENCRYPTION_KEY` and `EMAIL_OUTBOX_IDEMPOTENCY_SECRET` are omitted, whereas `NODE_ENV=production` or `staging` fails closed if they are missing. In development, if `SMTP_HOST` is omitted, queued outbox rows retry up to `max_attempts` (default 3) before dead-lettering as `FAILED` (`MAX_ATTEMPTS_EXHAUSTED`) and shredding payloads; use Mailpit in Docker for local email capture.
 
 ### 4. Start Local PostgreSQL and Apply Migrations
 
@@ -343,7 +343,7 @@ Verified OCI production topology for `https://talentlens-ai.duckdns.org` (Reposi
 - **Database:** PostgreSQL 17 (`postgres:17-alpine`, container `talentlens-postgres`) backed by persistent volume `talentlens_pgdata`.
 - **Reverse Proxy & TLS:** Host-managed `caddy` systemd service handling Let's Encrypt / ZeroSSL ACME certificates on ports `80`/`443` and reverse-proxying HTTPS requests to `http://127.0.0.1:8080`.
 - **Runtime Containers (5 active services + 1 one-shot migration job):**
-  1. `talentlens-web` — `nginxinc/nginx-unprivileged:alpine` listening on `127.0.0.1:8080:8080`, serving built Vite React static bundles and proxying `/api/` (`client_max_body_size 50M`) to `http://api:3000`.
+  1. `talentlens-web` — `nginxinc/nginx-unprivileged:1.27-alpine` listening on `127.0.0.1:8080:8080`, serving built Vite React static bundles with strict SPA CSP and proxying `/api/` (`client_max_body_size 50M`, `proxy_read_timeout 210s`) to `http://api:3000`.
   2. `talentlens-api` — Express 5 API on internal port `3000`, **constrained to `replicas: 1`** due to in-memory `express-rate-limit` counters.
   3. `talentlens-worker` — Polling processor & encrypted SMTP outbox dispatcher, containing `tesseract-ocr`, `tesseract-ocr-data-eng`, and `poppler-utils`.
   4. `talentlens-postgres` — PostgreSQL 17 database (`talentlens_pgdata`).
@@ -628,7 +628,7 @@ Run the bootstrap CLI to create the organization and first `RECRUITER` account (
 
 - **In Production (OCI Compose):**
   ```bash
-  docker compose -p talentlens --env-file ../.env.candidate -f docker-compose.oci.yml exec api \
+  sudo docker compose -p talentlens --env-file ../.env.candidate -f docker-compose.oci.yml exec api \
     node apps/api/dist/scripts/bootstrap.js "Your Organization Name" "recruiter@yourdomain.com" --print-activation-link
   ```
 - **In Local Development:**
@@ -642,7 +642,7 @@ By default, running `bootstrap` without `--print-activation-link` (or `--print-t
 
 - **Account Activation (`/activate#token=...`):** Opening the activation URL places the token in the URL hash fragment (never sent to HTTP access logs or referrer headers). Submitting the form calls `POST /api/v1/auth/activate`, hashes the user-chosen password with **Argon2id** (`m=19456, t=2, p=1, hashLength=32`), transitions `status` from `INVITED` to `ACTIVE`, consumes the single-use `user_security_tokens` row, and sets the HttpOnly session cookie (`__Host-talentlens_session` in production, `talentlens_session` in development).
 - **Recruiter Login (`/login`):** Requires **Organization Name**, **Email**, and **Password** (`POST /api/v1/auth/login`), returning an 8-hour stateful PostgreSQL session and deriving per-session HMAC-SHA256 CSRF tokens via `GET /api/v1/auth/csrf`.
-- **Password Reset (`/reset-password`):** Users request a 1-hour `PASSWORD_RESET` token via `POST /api/v1/auth/password/reset/request` (anti-enumeration safe; queued through `email_outbox`) and confirm at `/reset-password#token=...` (`POST /api/v1/auth/password/reset/confirm`), which updates `passwordHash` and revokes existing sessions.
+- **Password Reset & Account Recovery (`/reset-password` or `/forgot-password`):** Active users (including accounts whose password was revoked during incident response) request a 1-hour single-use `PASSWORD_RESET` token via `POST /api/v1/auth/password/reset/request` (anti-enumeration safe; queued through `email_outbox`) and confirm at `/reset-password#token=...` (`POST /api/v1/auth/password/reset/confirm`), which hashes the new password with Argon2id, invalidates sibling reset tokens, and revokes all existing sessions. See [docs/OPERATOR_RUNBOOK.md](./docs/OPERATOR_RUNBOOK.md) Section 9 for full recovery details.
 
 ### 3. Client Hiring Manager Invitation & Portal Access
 

@@ -43,9 +43,10 @@ describe('require client membership middleware', () => {
   });
 
   it('passes the authenticated principal and route client ID to authorization', async () => {
+    const validClientId = '11111111-1111-4111-8111-111111111111';
     const context = {
       principal,
-      clientId: 'client-a',
+      clientId: validClientId,
       membershipId: 'membership-a',
       membershipRole: 'CLIENT_HIRING_MANAGER' as const,
     };
@@ -56,20 +57,21 @@ describe('require client membership middleware', () => {
     const next = vi.fn();
 
     await createRequireClientMembership({ authorizationService })(
-      { params: { clientId: 'client-a' } } as unknown as Request,
+      { params: { clientId: validClientId } } as unknown as Request,
       response,
       next,
     );
 
     expect(authorizationService.authorizeClientMembership).toHaveBeenCalledWith(
       principal,
-      'client-a',
+      validClientId,
     );
     expect(response.locals.authorizationContext).toEqual(context);
     expect(next).toHaveBeenCalledOnce();
   });
 
   it('denies an absent or inactive membership without revealing details', async () => {
+    const validClientId = '22222222-2222-4222-8222-222222222222';
     const authorizationService: Pick<AuthorizationService, 'authorizeClientMembership'> = {
       authorizeClientMembership: vi.fn(async () => {
         throw new AuthorizationDeniedError();
@@ -79,13 +81,32 @@ describe('require client membership middleware', () => {
     const next = vi.fn();
 
     await createRequireClientMembership({ authorizationService })(
-      { params: { clientId: 'client-a' } } as unknown as Request,
+      { params: { clientId: validClientId } } as unknown as Request,
       response,
       next,
     );
 
     expect(response.status).toHaveBeenCalledWith(403);
     expect(response.json).toHaveBeenCalledWith({ error: 'forbidden' });
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('rejects a non-UUID client route parameter with 400 before querying Prisma', async () => {
+    const authorizationService: Pick<AuthorizationService, 'authorizeClientMembership'> = {
+      authorizeClientMembership: vi.fn(),
+    };
+    const response = responseWithPrincipal();
+    const next = vi.fn();
+
+    await createRequireClientMembership({ authorizationService })(
+      { params: { clientId: 'not-a-uuid' } } as unknown as Request,
+      response,
+      next,
+    );
+
+    expect(response.status).toHaveBeenCalledWith(400);
+    expect(response.json).toHaveBeenCalledWith({ error: 'invalid_request' });
+    expect(authorizationService.authorizeClientMembership).not.toHaveBeenCalled();
     expect(next).not.toHaveBeenCalled();
   });
 

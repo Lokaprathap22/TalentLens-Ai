@@ -27,9 +27,9 @@ interface FieldProps {
 /** Label + control + hint/error wiring so every form control is labelled and described. */
 export function Field({ label, hint, error, hideLabel, children }: FieldProps): React.JSX.Element {
   const id = useId();
-  const hintId = hint ? `${id}-hint` : undefined;
+  const hintId = !error && hint ? `${id}-hint` : undefined;
   const errorId = error ? `${id}-error` : undefined;
-  const describedBy = [errorId, hintId].filter(Boolean).join(' ') || undefined;
+  const describedBy = errorId ?? hintId;
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -38,7 +38,7 @@ export function Field({ label, hint, error, hideLabel, children }: FieldProps): 
       </label>
       {children({ id, describedBy, invalid: Boolean(error) })}
       {error ? (
-        <p id={errorId} className="text-xs text-danger">
+        <p id={errorId} role="alert" className="text-xs text-danger">
           {error}
         </p>
       ) : hint ? (

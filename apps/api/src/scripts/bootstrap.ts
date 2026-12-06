@@ -1,3 +1,11 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import dotenv from 'dotenv';
+
+const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+dotenv.config({ path: path.resolve(scriptDir, '../../../../.env') });
+dotenv.config();
+
 import { getDatabaseClient, type PrismaClient } from '@talentlens/database';
 import {
   ACTIVATION_TOKEN_TTL_MS,

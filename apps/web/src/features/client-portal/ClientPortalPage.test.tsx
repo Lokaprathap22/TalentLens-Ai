@@ -1,5 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AuthProvider } from '../../app/auth.js';
@@ -107,11 +108,13 @@ const MOCK_SUBMISSION_DETAIL: ClientSubmissionDetail = {
 function renderClientPortal(): ReturnType<typeof render> {
   const workspace = createAuthenticatedWorkspace(CLIENT_USER);
   return render(
-    <AuthProvider>
-      <WorkspaceProvider value={workspace}>
-        <ClientPortalPage />
-      </WorkspaceProvider>
-    </AuthProvider>,
+    <MemoryRouter>
+      <AuthProvider>
+        <WorkspaceProvider value={workspace}>
+          <ClientPortalPage />
+        </WorkspaceProvider>
+      </AuthProvider>
+    </MemoryRouter>,
   );
 }
 

@@ -56,6 +56,11 @@ export class DocxTextExtractor implements DocumentParser {
   }
 
   public async parse(buffer: Buffer): Promise<ParserResult> {
+    if (buffer.length > this.maxUncompressedBytes) {
+      throw new SecurityLimitExceededError(
+        `DOCX file size (${buffer.length} bytes) exceeds maximum limit (${this.maxUncompressedBytes} bytes)`,
+      );
+    }
     // 1. Signature check: ZIP local file header starts with PK\x03\x04
     if (buffer.length < 4 || buffer.readUInt32LE(0) !== LOCAL_FILE_HEADER_SIG) {
       throw new InvalidDocumentFormatError('Missing DOCX/ZIP signature (PK\\x03\\x04)');
@@ -595,7 +600,6 @@ export class DocxTextExtractor implements DocumentParser {
   private unescapeXml(str: string): string {
     return (
       str
-        .replace(/&amp;/g, '&')
         .replace(/&lt;/g, '<')
         .replace(/&gt;/g, '>')
         .replace(/&quot;/g, '"')
@@ -616,6 +620,8 @@ export class DocxTextExtractor implements DocumentParser {
             return '';
           }
         })
+        // Unescape &amp; last to avoid double-unescaping sequences like &amp;lt;
+        .replace(/&amp;/g, '&')
     );
   }
 }
