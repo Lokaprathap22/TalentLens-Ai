@@ -226,10 +226,15 @@ function buildAssessmentPromptContents(input: AssessmentProviderInput): {
   promptContents: string;
   inputHash: string;
 } {
-  const sanitizedResumeText = input.resumeText.replaceAll(
-    '</untrusted_candidate_resume>',
-    '[untrusted_candidate_resume_end]',
+  // Neutralize case/whitespace variants of untrusted resume delimiter tags
+  const sanitizedResumeText = input.resumeText.replace(
+    /<\s*\/?\s*untrusted_candidate_resume\b[^>]*>/gi,
+    '[untrusted_candidate_resume_delimiter]',
   );
+  const sanitizedJobTitle = input.jobTitle
+    .replace(/[\r\n<>]+/g, ' ')
+    .trim()
+    .slice(0, 200);
 
   const criteriaJson = JSON.stringify(
     input.criteria.map((c) => ({
@@ -240,12 +245,18 @@ function buildAssessmentPromptContents(input: AssessmentProviderInput): {
       requirementType: c.requirementType,
       weight: c.weight,
       description: c.description ?? '',
+      ...(typeof c.minScore === 'number' || typeof c.maxScore === 'number'
+        ? {
+            minScore: typeof c.minScore === 'number' ? c.minScore : 0.0,
+            maxScore: typeof c.maxScore === 'number' ? c.maxScore : 1.0,
+          }
+        : {}),
     })),
     null,
     2,
   );
 
-  const promptContents = `Job Title: ${input.jobTitle}
+  const promptContents = `Job Title: ${sanitizedJobTitle}
 
 Scorecard Criteria to evaluate:
 ${criteriaJson}
@@ -440,9 +451,16 @@ export function createGeminiAssessmentProvider(
               classification.rpcStatus === 'FAILED_PRECONDITION' ||
               classification.rpcStatus === 'OUT_OF_RANGE')
           ) {
+            const lowerMsg = classification.sanitizedMessage.toLowerCase();
+            const isUserInputError =
+              classification.statusCode === 413 ||
+              lowerMsg.includes('token') ||
+              lowerMsg.includes('context length') ||
+              lowerMsg.includes('too large') ||
+              lowerMsg.includes('payload size');
             throw new AssessmentProviderInvalidRequestError(
               `AI assessment provider error (${attempted.join(' -> ')}): ${classification.sanitizedMessage}`,
-              { attemptedModels: attempted, isUserInputError: false },
+              { attemptedModels: attempted, isUserInputError },
             );
           }
 

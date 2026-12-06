@@ -278,11 +278,12 @@ describe('workflow.service', () => {
     ).rejects.toThrow(WorkflowConsentMissingClientSharingError);
   });
 
-  it('successful submission when all criteria, resume inspection, shortlist, and client disclosure are satisfied', async () => {
+  it('successful submission when all criteria, resume inspection, shortlist, and client disclosure (with candidateCode) are satisfied', async () => {
     const authorizedNotice = generateConsentNotice({
-      organizationName: 'Hiring Organization',
+      organizationName: 'Acme Staffing',
       requisitionTitle: 'Senior Engineer',
       clientName: 'Acme Corp',
+      candidateCode: 'CAND-001',
     });
 
     const mockRepo: Partial<WorkflowRepository> = {
@@ -291,6 +292,7 @@ describe('workflow.service', () => {
         title: 'Senior Engineer',
         status: 'OPEN',
         clientId,
+        organization: { name: 'Acme Staffing' },
         client: { id: clientId, name: 'Acme Corp', status: 'ACTIVE' },
       }),
       getCandidateDetail: vi.fn().mockResolvedValue({
@@ -374,6 +376,87 @@ describe('workflow.service', () => {
     expect(submission.status).toBe('SUBMITTED');
   });
 
+  it('rejects submission when consent noticeTextHash is null, empty, or does not match real organization+client notice', async () => {
+    const wrongOrgNotice = generateConsentNotice({
+      organizationName: 'Hiring Organization',
+      requisitionTitle: 'Senior Engineer',
+      clientName: 'Acme Corp',
+    });
+
+    for (const badHash of [null, '', '   ', 'forged-hash', wrongOrgNotice.noticeTextHash]) {
+      const mockRepo: Partial<WorkflowRepository> = {
+        findAuthorizedRequisition: vi.fn().mockResolvedValue({
+          id: requisitionId,
+          title: 'Senior Engineer',
+          status: 'OPEN',
+          clientId,
+          organization: { name: 'Real Recruiting Agency' },
+          client: { id: clientId, name: 'Acme Corp', status: 'ACTIVE' },
+        }),
+        getCandidateDetail: vi.fn().mockResolvedValue({
+          candidate: { id: candidateId, candidateCode: 'CAND-001' },
+          requisition: {
+            id: requisitionId,
+            title: 'Senior Engineer',
+            client: { id: clientId, name: 'Acme Corp' },
+          },
+          resume: {
+            id: resumeId,
+            fileName: 'cv.pdf',
+            fileType: 'PDF',
+            sizeBytes: 1024n,
+            uploadedAt: new Date(),
+          },
+          hasInspectedOriginalResume: true,
+          consent: {
+            id: 'consent-1',
+            status: 'ACTIVE',
+            policyVersion: '2026-11-v1',
+            capturedAt: new Date(),
+          },
+          assessment: {
+            id: 'asmt-1',
+            status: 'COMPLETE',
+            score: 90,
+            coverage: 100,
+            formulaVersion: 'v1',
+            criteria: [],
+          },
+          review: {
+            id: 'rev-1',
+            decision: 'REVIEWED',
+            reviewedAt: new Date(),
+            reviewerId: recruiterPrincipal.userId,
+            notesInternal: null,
+          },
+          submission: null,
+          clientFeedback: [],
+        }),
+        hasRecruiterInspectedResume: vi.fn().mockResolvedValue(true),
+        findShortlist: vi.fn().mockResolvedValue({
+          id: 'shortlist-1',
+          candidateId,
+          requisitionId,
+          shortlistedById: recruiterPrincipal.userId,
+          shortlistedAt: new Date(),
+          notesInternal: null,
+        }),
+        findActiveConsentForRequisition: vi.fn().mockResolvedValue({
+          id: 'consent-1',
+          status: 'ACTIVE',
+          policyVersion: '2026-11-v1',
+          noticeTextHash: badHash,
+          capturedAt: new Date(),
+        }),
+      };
+
+      const service = createWorkflowService(mockRepo as WorkflowRepository);
+      await expect(
+        service.submitCandidateToClient(recruiterPrincipal, requisitionId, candidateId),
+      ).rejects.toThrow(WorkflowConsentMissingClientSharingError);
+    }
+  });
+
   it('rejects duplicate active submission for the same candidate and requisition', async () => {
     const authorizedNotice = generateConsentNotice({
       organizationName: 'Hiring Organization',
@@ -387,6 +470,7 @@ describe('workflow.service', () => {
         title: 'Senior Engineer',
         status: 'OPEN',
         clientId,
+        organization: { name: 'Hiring Organization' },
         client: { id: clientId, name: 'Acme Corp', status: 'ACTIVE' },
       }),
       getCandidateDetail: vi.fn().mockResolvedValue({

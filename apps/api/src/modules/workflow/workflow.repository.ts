@@ -1,10 +1,10 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   getDatabaseClient,
+  Prisma,
   type ClientDecisionType,
   type InterviewFormat,
   type InterviewProposalStatus,
-  type Prisma,
   type PrismaClient,
   type ResumeParseStatus,
   type ReviewDecision,
@@ -48,11 +48,13 @@ import {
   WorkflowClientConflictError,
   WorkflowClientMemberConflictError,
   WorkflowClientNotFoundError,
+  WorkflowClientUnauthorizedError,
   WorkflowConsentRequiredError,
   WorkflowInterviewNotFoundError,
   WorkflowInterviewStateError,
   WorkflowProhibitedFeedbackError,
   WorkflowRequisitionAccessDeniedError,
+  WorkflowRequisitionStatusError,
   WorkflowShortlistRequiredError,
   WorkflowSubmissionNotFoundError,
   WorkflowSubmissionStateError,
@@ -80,14 +82,17 @@ function isUniqueConstraintError(error: unknown): boolean {
 }
 
 function mapConsentInvitationSummary(
-  invitation: {
-    id: string;
-    status: string;
-    deliveryStatus: string;
-    createdAt: Date;
-    expiresAt: Date;
-    consumedAt: Date | null;
-  } | null | undefined,
+  invitation:
+    | {
+        id: string;
+        status: string;
+        deliveryStatus: string;
+        createdAt: Date;
+        expiresAt: Date;
+        consumedAt: Date | null;
+      }
+    | null
+    | undefined,
   nowMs: number = Date.now(),
 ): ConsentInvitationSummaryDto | null {
   if (!invitation) {
@@ -137,6 +142,9 @@ export interface WorkflowRepository {
     title: string;
     status: string;
     clientId: string;
+    organization?: {
+      name: string;
+    };
     client: {
       id: string;
       name: string;
@@ -462,6 +470,7 @@ export interface WorkflowRepository {
     organizationId: string,
     clientId: string,
     submissionId: string,
+    clientUserId?: string,
   ): Promise<{
     submissionId: string;
     candidateRef: string;
@@ -809,6 +818,11 @@ export function createWorkflowRepository(
           title: true,
           status: true,
           clientId: true,
+          organization: {
+            select: {
+              name: true,
+            },
+          },
           client: {
             select: {
               id: true,
@@ -1077,34 +1091,34 @@ export function createWorkflowRepository(
           isHeldForConsent,
           assessment: assessment
             ? {
-              id: assessment.id,
-              status: assessment.status,
-              score: assessment.score !== null ? Number(assessment.score) : null,
-              coverage: Number(assessment.coverage),
-              formulaVersion: assessment.formulaVersion,
-              criteriaCount,
-              criteriaMetCount,
-            }
+                id: assessment.id,
+                status: assessment.status,
+                score: assessment.score !== null ? Number(assessment.score) : null,
+                coverage: Number(assessment.coverage),
+                formulaVersion: assessment.formulaVersion,
+                criteriaCount,
+                criteriaMetCount,
+              }
             : null,
           review: review
             ? {
-              id: review.id,
-              decision: review.decision,
-              reviewedAt: review.reviewedAt,
-            }
+                id: review.id,
+                decision: review.decision,
+                reviewedAt: review.reviewedAt,
+              }
             : null,
           shortlist: shortlist
             ? {
-              id: shortlist.id,
-              shortlistedAt: shortlist.shortlistedAt,
-            }
+                id: shortlist.id,
+                shortlistedAt: shortlist.shortlistedAt,
+              }
             : null,
           submission: submission
             ? {
-              id: submission.id,
-              status: submission.status,
-              submittedAt: submission.submittedAt,
-            }
+                id: submission.id,
+                status: submission.status,
+                submittedAt: submission.submittedAt,
+              }
             : null,
           lastActivityAt: r.updatedAt,
         };
@@ -1145,11 +1159,11 @@ export function createWorkflowRepository(
 
       const hasInspected = resume
         ? await this.hasRecruiterInspectedResume(
-          organizationId,
-          recruiterId,
-          requisitionId,
-          resume.id,
-        )
+            organizationId,
+            recruiterId,
+            requisitionId,
+            resume.id,
+          )
         : false;
 
       const consentRecords = await database.candidateConsent.findMany({
@@ -1178,11 +1192,11 @@ export function createWorkflowRepository(
       const selectedConsentRecord = activeConsentRecord ?? consentRecords[0] ?? null;
       const consent = selectedConsentRecord
         ? {
-          id: selectedConsentRecord.id,
-          status: selectedConsentRecord.status,
-          policyVersion: selectedConsentRecord.policyVersion,
-          capturedAt: selectedConsentRecord.capturedAt,
-        }
+            id: selectedConsentRecord.id,
+            status: selectedConsentRecord.status,
+            policyVersion: selectedConsentRecord.policyVersion,
+            capturedAt: selectedConsentRecord.capturedAt,
+          }
         : null;
 
       const latestInvitationRecord = await database.consentInvitation.findFirst({
@@ -1231,31 +1245,31 @@ export function createWorkflowRepository(
 
       const assessment = assessmentRecord
         ? {
-          id: assessmentRecord.id,
-          status: assessmentRecord.status,
-          score: assessmentRecord.score !== null ? Number(assessmentRecord.score) : null,
-          coverage: Number(assessmentRecord.coverage),
-          formulaVersion: assessmentRecord.formulaVersion,
-          criteria: assessmentRecord.criterionAssessments.map((c) => ({
-            id: c.criterion.id,
-            key: c.criterion.key,
-            label: c.criterion.label,
-            category: c.criterion.category,
-            requirementType: c.criterion.requirementType,
-            weight: Number(c.criterion.weight),
-            status: c.status,
-            confidence: 'VERIFIED',
-            score: c.normalizedValue !== null ? Number(c.normalizedValue) : null,
-            reasoning: c.explanation ?? '',
-            evidence: c.evidence.map((e) => ({
-              quote: e.quote,
-              pageNumber: e.pageNumber,
-              startOffset: e.startOffset,
-              endOffset: e.endOffset,
-              verified: e.verified,
+            id: assessmentRecord.id,
+            status: assessmentRecord.status,
+            score: assessmentRecord.score !== null ? Number(assessmentRecord.score) : null,
+            coverage: Number(assessmentRecord.coverage),
+            formulaVersion: assessmentRecord.formulaVersion,
+            criteria: assessmentRecord.criterionAssessments.map((c) => ({
+              id: c.criterion.id,
+              key: c.criterion.key,
+              label: c.criterion.label,
+              category: c.criterion.category,
+              requirementType: c.criterion.requirementType,
+              weight: Number(c.criterion.weight),
+              status: c.status,
+              confidence: 'VERIFIED',
+              score: c.normalizedValue !== null ? Number(c.normalizedValue) : null,
+              reasoning: c.explanation ?? '',
+              evidence: c.evidence.map((e) => ({
+                quote: e.quote,
+                pageNumber: e.pageNumber,
+                startOffset: e.startOffset,
+                endOffset: e.endOffset,
+                verified: e.verified,
+              })),
             })),
-          })),
-        }
+          }
         : null;
 
       const review = await database.candidateReview.findFirst({
@@ -1314,12 +1328,12 @@ export function createWorkflowRepository(
 
       const interviews = submission
         ? await database.interviewProposal.findMany({
-          where: {
-            submissionId: submission.id,
-            organizationId,
-          },
-          orderBy: { createdAt: 'desc' },
-        })
+            where: {
+              submissionId: submission.id,
+              organizationId,
+            },
+            orderBy: { createdAt: 'desc' },
+          })
         : [];
 
       return {
@@ -1327,12 +1341,12 @@ export function createWorkflowRepository(
         requisition,
         resume: resume
           ? {
-            id: resume.id,
-            fileName: resume.objectKey.split('/').pop() || 'resume',
-            fileType: resume.fileType,
-            sizeBytes: resume.sizeBytes,
-            uploadedAt: resume.uploadedAt,
-          }
+              id: resume.id,
+              fileName: resume.objectKey.split('/').pop() || 'resume',
+              fileType: resume.fileType,
+              sizeBytes: resume.sizeBytes,
+              uploadedAt: resume.uploadedAt,
+            }
           : null,
         hasInspectedOriginalResume: hasInspected,
         consent,
@@ -1342,11 +1356,11 @@ export function createWorkflowRepository(
         shortlist,
         submission: submission
           ? {
-            id: submission.id,
-            status: submission.status,
-            submittedAt: submission.submittedAt,
-            submittedById: submission.submittedById,
-          }
+              id: submission.id,
+              status: submission.status,
+              submittedAt: submission.submittedAt,
+              submittedById: submission.submittedById,
+            }
           : null,
         clientFeedback: submission?.decisions ?? [],
         interviews,
@@ -1363,6 +1377,21 @@ export function createWorkflowRepository(
       notesInternal,
     ) {
       return database.$transaction(async (tx) => {
+        if (typeof (tx as { $queryRaw?: unknown }).$queryRaw === 'function') {
+          const lockedRows = await tx.$queryRaw<Array<{ id: string; record_status: string }>>(
+            Prisma.sql`
+              SELECT id, record_status
+              FROM "candidates"
+              WHERE id = ${candidateId}::uuid
+                AND organization_id = ${organizationId}::uuid
+              FOR UPDATE
+            `,
+          );
+          if (!lockedRows[0] || lockedRows[0].record_status !== 'ACTIVE') {
+            throw new WorkflowSubmissionNotFoundError('Candidate is no longer active.');
+          }
+        }
+
         const review = await tx.candidateReview.create({
           data: {
             organizationId,
@@ -1443,6 +1472,21 @@ export function createWorkflowRepository(
 
     async recordShortlist(organizationId, recruiterId, requisitionId, candidateId, notesInternal) {
       return database.$transaction(async (tx) => {
+        if (typeof (tx as { $queryRaw?: unknown }).$queryRaw === 'function') {
+          const lockedRows = await tx.$queryRaw<Array<{ id: string; record_status: string }>>(
+            Prisma.sql`
+              SELECT id, record_status
+              FROM "candidates"
+              WHERE id = ${candidateId}::uuid
+                AND organization_id = ${organizationId}::uuid
+              FOR UPDATE
+            `,
+          );
+          if (!lockedRows[0] || lockedRows[0].record_status !== 'ACTIVE') {
+            throw new WorkflowSubmissionNotFoundError('Candidate is no longer active.');
+          }
+        }
+
         const latestReview = await tx.candidateReview.findFirst({
           where: {
             organizationId,
@@ -1522,6 +1566,67 @@ export function createWorkflowRepository(
       reviewId,
     ) {
       return database.$transaction(async (tx) => {
+        // Lock candidate row first to prevent concurrent withdrawal/deletion races
+        if (typeof (tx as { $queryRaw?: unknown }).$queryRaw === 'function') {
+          const lockedRows = await tx.$queryRaw<Array<{ id: string; record_status: string }>>(
+            Prisma.sql`
+              SELECT id, record_status
+              FROM "candidates"
+              WHERE id = ${candidateId}::uuid
+                AND organization_id = ${organizationId}::uuid
+              FOR UPDATE
+            `,
+          );
+          if (!lockedRows[0] || lockedRows[0].record_status !== 'ACTIVE') {
+            throw new WorkflowSubmissionNotFoundError('Candidate is no longer active.');
+          }
+        }
+
+        // Re-verify requisition is still OPEN and client is still ACTIVE inside transaction
+        if (typeof tx.requisition?.findFirst === 'function') {
+          const reqCheck = await tx.requisition.findFirst({
+            where: {
+              id: requisitionId,
+              organizationId,
+              assignedRecruiterId: recruiterId,
+              clientId,
+            },
+            select: {
+              id: true,
+              status: true,
+              client: { select: { status: true } },
+            },
+          });
+          if (!reqCheck) {
+            throw new WorkflowRequisitionAccessDeniedError();
+          }
+          if (reqCheck.status === 'CLOSED' || reqCheck.status === 'FILLED') {
+            throw new WorkflowRequisitionStatusError(reqCheck.status);
+          }
+          if (reqCheck.client.status !== 'ACTIVE') {
+            throw new WorkflowClientUnauthorizedError('Client is not active for submissions.');
+          }
+        }
+
+        // Re-verify active HIRING_USE consent inside candidate lock (prevents TOCTOU with withdrawal)
+        if (typeof tx.candidateConsent?.findFirst === 'function') {
+          const activeConsent = await tx.candidateConsent.findFirst({
+            where: {
+              organizationId,
+              candidateId,
+              requisitionId,
+              purpose: 'HIRING_USE',
+              status: 'ACTIVE',
+              withdrawnAt: null,
+              policyVersion: { not: '' },
+            },
+            select: { id: true },
+          });
+          if (!activeConsent) {
+            throw new WorkflowConsentRequiredError();
+          }
+        }
+
         const latestReview = await tx.candidateReview.findFirst({
           where: {
             organizationId,
@@ -1555,6 +1660,7 @@ export function createWorkflowRepository(
 
         const activeSubmission = await tx.candidateSubmission.findFirst({
           where: {
+            organizationId,
             requisitionId,
             candidateId,
             status: { notIn: ['WITHDRAWN', 'CLIENT_REJECTED'] },
@@ -1611,9 +1717,15 @@ export function createWorkflowRepository(
           },
         });
 
-        // Enqueue transactional email notifications to active client hiring managers
+        // Enqueue transactional email notifications to active client hiring managers with ACTIVE user accounts
         const clientManagers = await tx.clientMembership.findMany({
-          where: { clientId, organizationId, status: 'ACTIVE' },
+          where: {
+            clientId,
+            organizationId,
+            role: 'CLIENT_HIRING_MANAGER',
+            status: 'ACTIVE',
+            user: { status: 'ACTIVE' },
+          },
           include: { user: { select: { email: true } } },
         });
 
@@ -1659,7 +1771,7 @@ export function createWorkflowRepository(
                 subject: null,
                 html: null,
                 text: null,
-                payloadJson: { candidateId },
+                payloadJson: { candidateId, requisitionId, submissionId: submission.id },
                 encryptedPayload,
                 keyId,
                 status: 'PENDING',
@@ -1843,7 +1955,7 @@ export function createWorkflowRepository(
       }));
     },
 
-    async getSubmissionForClient(organizationId, clientId, submissionId) {
+    async getSubmissionForClient(organizationId, clientId, submissionId, clientUserId) {
       const record = await database.candidateSubmission.findFirst({
         where: {
           id: submissionId,
@@ -1925,6 +2037,7 @@ export function createWorkflowRepository(
       await database.auditLog.create({
         data: {
           organizationId,
+          actorId: clientUserId ?? null,
           action: 'CLIENT_ACCESSED_SUBMISSION',
           resourceType: 'CandidateSubmission',
           resourceId: record.id,
@@ -1947,26 +2060,31 @@ export function createWorkflowRepository(
           score: record.assessment.score !== null ? Number(record.assessment.score) : null,
           coverage: Number(record.assessment.coverage),
           status: record.assessment.status,
-          criteria: record.assessment.criterionAssessments.map((c) => ({
-            label: c.criterion.label,
-            category: c.criterion.category,
-            requirementType: c.criterion.requirementType,
-            status: c.status,
-            reasoning: c.explanation ?? '',
-            verifiedQuotes: c.evidence.map((e) => {
-              const candidateNames: string[] = [];
-              if (activeConsent.confirmationName) {
-                candidateNames.push(activeConsent.confirmationName);
-              }
-              const candidateAddress = record.candidate.profiles[0]?.location ?? undefined;
-              const redacted = redactCandidateIdentifiers(e.quote, {
-                candidateNames,
-                candidateAddress,
-                extraIdentifiers: [record.candidate.candidateCode],
-              });
-              return redacted.redactedText;
-            }),
-          })),
+          criteria: record.assessment.criterionAssessments.map((c) => {
+            const candidateNames: string[] = [];
+            if (activeConsent.confirmationName) {
+              candidateNames.push(activeConsent.confirmationName);
+            }
+            const candidateAddress = record.candidate.profiles[0]?.location ?? undefined;
+            const redactionOptions = {
+              candidateNames,
+              candidateAddress,
+              extraIdentifiers: [record.candidate.candidateCode],
+            };
+            const redactedReasoning = c.explanation
+              ? redactCandidateIdentifiers(c.explanation, redactionOptions).redactedText
+              : '';
+            return {
+              label: c.criterion.label,
+              category: c.criterion.category,
+              requirementType: c.criterion.requirementType,
+              status: c.status,
+              reasoning: redactedReasoning,
+              verifiedQuotes: c.evidence.map(
+                (e) => redactCandidateIdentifiers(e.quote, redactionOptions).redactedText,
+              ),
+            };
+          }),
         },
         feedbackHistory: record.decisions,
         interviews: record.interviewProposals.map((ip) => ({
@@ -1994,10 +2112,32 @@ export function createWorkflowRepository(
       if (reason) {
         const fairnessResult = evaluateFeedbackFairness(reason);
         if (fairnessResult.isProhibited) {
-          const sub = await database.candidateSubmission.findFirst({
-            where: { id: submissionId, clientId, organizationId },
-            select: { requisitionId: true, candidateId: true },
-          });
+          const [membership, sub] = await Promise.all([
+            database.clientMembership.findFirst({
+              where: {
+                id: membershipId,
+                organizationId,
+                clientId,
+                userId: clientUserId,
+                role: 'CLIENT_HIRING_MANAGER',
+                status: 'ACTIVE',
+                client: { status: 'ACTIVE' },
+                user: { status: 'ACTIVE' },
+              },
+              select: { id: true },
+            }),
+            database.candidateSubmission.findFirst({
+              where: { id: submissionId, clientId, organizationId },
+              select: { requisitionId: true, candidateId: true },
+            }),
+          ]);
+
+          if (!membership) {
+            throw new WorkflowClientUnauthorizedError();
+          }
+          if (!sub) {
+            throw new WorkflowSubmissionNotFoundError();
+          }
 
           await database.auditLog.create({
             data: {
@@ -2006,9 +2146,9 @@ export function createWorkflowRepository(
               action: 'CLIENT_FEEDBACK_PROHIBITED_DETECTED',
               resourceType: 'CandidateSubmission',
               resourceId: submissionId,
-              requisitionId: sub?.requisitionId ?? null,
+              requisitionId: sub.requisitionId,
               clientId,
-              candidateId: sub?.candidateId ?? null,
+              candidateId: sub.candidateId,
               metadataJson: {
                 submissionId,
                 decision,
@@ -2027,6 +2167,28 @@ export function createWorkflowRepository(
       }
 
       return database.$transaction(async (tx) => {
+        // Re-verify active client membership, client status, and user status inside transaction (eliminates TOCTOU)
+        if (typeof tx.clientMembership?.findFirst === 'function') {
+          const activeMembership = await tx.clientMembership.findFirst({
+            where: {
+              id: membershipId,
+              organizationId,
+              clientId,
+              userId: clientUserId,
+              role: 'CLIENT_HIRING_MANAGER',
+              status: 'ACTIVE',
+              client: { status: 'ACTIVE' },
+              user: { status: 'ACTIVE' },
+            },
+            select: { id: true },
+          });
+          if (!activeMembership) {
+            throw new WorkflowClientUnauthorizedError(
+              'Client membership or account is no longer active.',
+            );
+          }
+        }
+
         const submission = await tx.candidateSubmission.findFirst({
           where: {
             id: submissionId,
@@ -2052,6 +2214,22 @@ export function createWorkflowRepository(
 
         if (!submission || submission.candidate.recordStatus !== 'ACTIVE') {
           throw new WorkflowSubmissionNotFoundError();
+        }
+
+        // Lock candidate row first to serialize against concurrent consent withdrawal or deletion
+        if (typeof (tx as { $queryRaw?: unknown }).$queryRaw === 'function') {
+          const lockedRows = await tx.$queryRaw<Array<{ id: string; record_status: string }>>(
+            Prisma.sql`
+              SELECT id, record_status
+              FROM "candidates"
+              WHERE id = ${submission.candidateId}::uuid
+                AND organization_id = ${organizationId}::uuid
+              FOR UPDATE
+            `,
+          );
+          if (!lockedRows[0] || lockedRows[0].record_status !== 'ACTIVE') {
+            throw new WorkflowSubmissionNotFoundError();
+          }
         }
 
         const activeConsent = await tx.candidateConsent.findFirst({
@@ -2208,7 +2386,11 @@ export function createWorkflowRepository(
               subject: null,
               html: null,
               text: null,
-              payloadJson: { candidateId: submission.candidateId },
+              payloadJson: {
+                candidateId: submission.candidateId,
+                requisitionId: submission.requisitionId,
+                submissionId: submission.id,
+              },
               encryptedPayload,
               keyId,
               status: 'PENDING',
@@ -2237,10 +2419,32 @@ export function createWorkflowRepository(
       if (reason) {
         const fairnessResult = evaluateFeedbackFairness(reason);
         if (fairnessResult.isProhibited) {
-          const sub = await database.candidateSubmission.findFirst({
-            where: { id: submissionId, clientId, organizationId },
-            select: { requisitionId: true, candidateId: true },
-          });
+          const [membership, sub] = await Promise.all([
+            database.clientMembership.findFirst({
+              where: {
+                id: membershipId,
+                organizationId,
+                clientId,
+                userId: clientUserId,
+                role: 'CLIENT_HIRING_MANAGER',
+                status: 'ACTIVE',
+                client: { status: 'ACTIVE' },
+                user: { status: 'ACTIVE' },
+              },
+              select: { id: true },
+            }),
+            database.candidateSubmission.findFirst({
+              where: { id: submissionId, clientId, organizationId },
+              select: { requisitionId: true, candidateId: true },
+            }),
+          ]);
+
+          if (!membership) {
+            throw new WorkflowClientUnauthorizedError();
+          }
+          if (!sub) {
+            throw new WorkflowSubmissionNotFoundError();
+          }
 
           await database.auditLog.create({
             data: {
@@ -2249,9 +2453,9 @@ export function createWorkflowRepository(
               action: 'CLIENT_FEEDBACK_PROHIBITED_DETECTED',
               resourceType: 'CandidateSubmission',
               resourceId: submissionId,
-              requisitionId: sub?.requisitionId ?? null,
+              requisitionId: sub.requisitionId,
               clientId,
-              candidateId: sub?.candidateId ?? null,
+              candidateId: sub.candidateId,
               metadataJson: {
                 submissionId,
                 decision: 'PROPOSE_INTERVIEW',
@@ -2287,6 +2491,27 @@ export function createWorkflowRepository(
       }
 
       return database.$transaction(async (tx) => {
+        if (typeof tx.clientMembership?.findFirst === 'function') {
+          const activeMembership = await tx.clientMembership.findFirst({
+            where: {
+              id: membershipId,
+              organizationId,
+              clientId,
+              userId: clientUserId,
+              role: 'CLIENT_HIRING_MANAGER',
+              status: 'ACTIVE',
+              client: { status: 'ACTIVE' },
+              user: { status: 'ACTIVE' },
+            },
+            select: { id: true },
+          });
+          if (!activeMembership) {
+            throw new WorkflowClientUnauthorizedError(
+              'Client membership or account is no longer active.',
+            );
+          }
+        }
+
         const submission = await tx.candidateSubmission.findFirst({
           where: {
             id: submissionId,
@@ -2312,6 +2537,21 @@ export function createWorkflowRepository(
 
         if (!submission || submission.candidate.recordStatus !== 'ACTIVE') {
           throw new WorkflowSubmissionNotFoundError();
+        }
+
+        if (typeof (tx as { $queryRaw?: unknown }).$queryRaw === 'function') {
+          const lockedRows = await tx.$queryRaw<Array<{ id: string; record_status: string }>>(
+            Prisma.sql`
+              SELECT id, record_status
+              FROM "candidates"
+              WHERE id = ${submission.candidateId}::uuid
+                AND organization_id = ${organizationId}::uuid
+              FOR UPDATE
+            `,
+          );
+          if (!lockedRows[0] || lockedRows[0].record_status !== 'ACTIVE') {
+            throw new WorkflowSubmissionNotFoundError();
+          }
         }
 
         const activeConsent = await tx.candidateConsent.findFirst({
@@ -2462,7 +2702,11 @@ export function createWorkflowRepository(
               subject: null,
               html: null,
               text: null,
-              payloadJson: { candidateId: submission.candidateId },
+              payloadJson: {
+                candidateId: submission.candidateId,
+                requisitionId: submission.requisitionId,
+                submissionId: submission.id,
+              },
               encryptedPayload,
               keyId,
               status: 'PENDING',
@@ -2515,6 +2759,21 @@ export function createWorkflowRepository(
         });
         if (!submission) {
           throw new WorkflowSubmissionNotFoundError();
+        }
+
+        if (typeof (tx as { $queryRaw?: unknown }).$queryRaw === 'function') {
+          const lockedRows = await tx.$queryRaw<Array<{ id: string; record_status: string }>>(
+            Prisma.sql`
+              SELECT id, record_status
+              FROM "candidates"
+              WHERE id = ${submission.candidateId}::uuid
+                AND organization_id = ${organizationId}::uuid
+              FOR UPDATE
+            `,
+          );
+          if (!lockedRows[0] || lockedRows[0].record_status !== 'ACTIVE') {
+            throw new WorkflowSubmissionNotFoundError('Candidate is no longer active.');
+          }
         }
 
         const activeConsent = await tx.candidateConsent.findFirst({
@@ -2647,7 +2906,13 @@ export function createWorkflowRepository(
           });
 
           const clientManagers = await tx.clientMembership.findMany({
-            where: { clientId: requisition.clientId, organizationId, status: 'ACTIVE' },
+            where: {
+              clientId: requisition.clientId,
+              organizationId,
+              role: 'CLIENT_HIRING_MANAGER',
+              status: 'ACTIVE',
+              user: { status: 'ACTIVE' },
+            },
             include: { user: { select: { email: true } } },
           });
 
@@ -2851,7 +3116,13 @@ export function createWorkflowRepository(
           });
 
           const clientManagers = await tx.clientMembership.findMany({
-            where: { clientId: requisition.clientId, organizationId, status: 'ACTIVE' },
+            where: {
+              clientId: requisition.clientId,
+              organizationId,
+              role: 'CLIENT_HIRING_MANAGER',
+              status: 'ACTIVE',
+              user: { status: 'ACTIVE' },
+            },
             include: { user: { select: { email: true } } },
           });
 
@@ -2980,10 +3251,31 @@ export function createWorkflowRepository(
       if (reason) {
         const fairnessResult = evaluateFeedbackFairness(reason);
         if (fairnessResult.isProhibited) {
-          const sub = await database.candidateSubmission.findFirst({
-            where: { id: submissionId, clientId, organizationId },
-            select: { requisitionId: true, candidateId: true },
-          });
+          const [membership, sub] = await Promise.all([
+            database.clientMembership.findFirst({
+              where: {
+                id: membershipId,
+                organizationId,
+                clientId,
+                userId: clientUserId,
+                role: 'CLIENT_HIRING_MANAGER',
+                status: 'ACTIVE',
+                client: { status: 'ACTIVE' },
+                user: { status: 'ACTIVE' },
+              },
+              select: { id: true },
+            }),
+            database.candidateSubmission.findFirst({
+              where: { id: submissionId, clientId, organizationId },
+              select: { requisitionId: true, candidateId: true },
+            }),
+          ]);
+          if (!membership) {
+            throw new WorkflowClientUnauthorizedError();
+          }
+          if (!sub) {
+            throw new WorkflowSubmissionNotFoundError();
+          }
           await database.auditLog.create({
             data: {
               organizationId,
@@ -2991,9 +3283,9 @@ export function createWorkflowRepository(
               action: 'CLIENT_FEEDBACK_PROHIBITED_DETECTED',
               resourceType: 'InterviewProposal',
               resourceId: proposalId,
-              requisitionId: sub?.requisitionId ?? null,
+              requisitionId: sub.requisitionId,
               clientId,
-              candidateId: sub?.candidateId ?? null,
+              candidateId: sub.candidateId,
               metadataJson: {
                 submissionId,
                 proposalId,
@@ -3012,6 +3304,27 @@ export function createWorkflowRepository(
       }
 
       return database.$transaction(async (tx) => {
+        if (typeof tx.clientMembership?.findFirst === 'function') {
+          const activeMembership = await tx.clientMembership.findFirst({
+            where: {
+              id: membershipId,
+              organizationId,
+              clientId,
+              userId: clientUserId,
+              role: 'CLIENT_HIRING_MANAGER',
+              status: 'ACTIVE',
+              client: { status: 'ACTIVE' },
+              user: { status: 'ACTIVE' },
+            },
+            select: { id: true },
+          });
+          if (!activeMembership) {
+            throw new WorkflowClientUnauthorizedError(
+              'Client membership or account is no longer active.',
+            );
+          }
+        }
+
         const submission = await tx.candidateSubmission.findFirst({
           where: {
             id: submissionId,
@@ -3037,6 +3350,21 @@ export function createWorkflowRepository(
 
         if (!submission || submission.candidate.recordStatus !== 'ACTIVE') {
           throw new WorkflowSubmissionNotFoundError();
+        }
+
+        if (typeof (tx as { $queryRaw?: unknown }).$queryRaw === 'function') {
+          const lockedRows = await tx.$queryRaw<Array<{ id: string; record_status: string }>>(
+            Prisma.sql`
+              SELECT id, record_status
+              FROM "candidates"
+              WHERE id = ${submission.candidateId}::uuid
+                AND organization_id = ${organizationId}::uuid
+              FOR UPDATE
+            `,
+          );
+          if (!lockedRows[0] || lockedRows[0].record_status !== 'ACTIVE') {
+            throw new WorkflowSubmissionNotFoundError();
+          }
         }
 
         const activeConsent = await tx.candidateConsent.findFirst({
@@ -3193,7 +3521,11 @@ export function createWorkflowRepository(
                 subject: null,
                 html: null,
                 text: null,
-                payloadJson: { candidateId: submission.candidateId },
+                payloadJson: {
+                  candidateId: submission.candidateId,
+                  requisitionId: submission.requisitionId,
+                  submissionId: submission.id,
+                },
                 encryptedPayload,
                 keyId,
                 status: 'PENDING',
@@ -3284,7 +3616,11 @@ export function createWorkflowRepository(
                 subject: null,
                 html: null,
                 text: null,
-                payloadJson: { candidateId: submission.candidateId },
+                payloadJson: {
+                  candidateId: submission.candidateId,
+                  requisitionId: submission.requisitionId,
+                  submissionId: submission.id,
+                },
                 encryptedPayload,
                 keyId,
                 status: 'PENDING',
@@ -3329,7 +3665,11 @@ export function createWorkflowRepository(
           where: {
             organizationId,
             userId,
+            role: 'CLIENT_HIRING_MANAGER',
             status: 'ACTIVE',
+            user: {
+              status: 'ACTIVE',
+            },
             client: {
               organizationId,
               status: 'ACTIVE',
@@ -3573,9 +3913,9 @@ export function createWorkflowRepository(
 
       try {
         return await database.$transaction(async (tx) => {
-          // 1. Verify client exists and belongs to the recruiter's organization
+          // 1. Verify client exists, is ACTIVE, and belongs to the recruiter's organization
           const client = await tx.client.findFirst({
-            where: { id: clientId, organizationId },
+            where: { id: clientId, organizationId, status: 'ACTIVE' },
             include: {
               organization: {
                 select: { id: true, name: true },
@@ -4173,7 +4513,14 @@ export function createWorkflowRepository(
           where: {
             userId: principal.userId,
             organizationId: principal.organizationId,
+            role: 'CLIENT_HIRING_MANAGER',
             status: 'ACTIVE',
+            client: {
+              status: 'ACTIVE',
+            },
+            user: {
+              status: 'ACTIVE',
+            },
           },
           select: { clientId: true },
         });
@@ -4246,7 +4593,7 @@ export function createWorkflowRepository(
         { id: 'asc' },
       ];
 
-      const proposals = isClientRole
+      const rawProposals = isClientRole
         ? await database.interviewProposal.findMany({
             where: baseWhere,
             include: {
@@ -4291,6 +4638,34 @@ export function createWorkflowRepository(
             },
             orderBy,
           });
+
+      // Enforce active exact-scope HIRING_USE consent on client-facing interview listings
+      let proposals = rawProposals;
+      if (isClientRole && rawProposals.length > 0) {
+        const candidateIds = Array.from(new Set(rawProposals.map((p) => p.submission.candidateId)));
+        const requisitionIds = Array.from(new Set(rawProposals.map((p) => p.requisitionId)));
+        const activeConsents = await database.candidateConsent.findMany({
+          where: {
+            organizationId: principal.organizationId,
+            candidateId: { in: candidateIds },
+            requisitionId: { in: requisitionIds },
+            purpose: 'HIRING_USE',
+            status: 'ACTIVE',
+            withdrawnAt: null,
+            policyVersion: { not: '' },
+          },
+          select: {
+            candidateId: true,
+            requisitionId: true,
+          },
+        });
+        const consentedScopes = new Set(
+          activeConsents.map((c) => `${c.candidateId}:${c.requisitionId}`),
+        );
+        proposals = rawProposals.filter((p) =>
+          consentedScopes.has(`${p.submission.candidateId}:${p.requisitionId}`),
+        );
+      }
 
       const getProposalCandidateRef = (p: (typeof proposals)[number]): string => {
         if (isClientRole) {
@@ -4396,9 +4771,9 @@ export function createWorkflowRepository(
           requisitionTitle: p.requisition.title,
           clientId: p.submission.clientId,
           clientName: p.submission.client?.name ?? 'Client',
-          candidateId: p.submission.candidateId,
+          ...(isClientRole ? {} : { candidateId: p.submission.candidateId }),
           candidateCode: getProposalCandidateRef(p),
-          proposerUserId: p.proposerUserId,
+          ...(isClientRole ? {} : { proposerUserId: p.proposerUserId }),
           proposerRole: p.proposerRole,
           startAt: p.startAt.toISOString(),
           endAt: p.endAt.toISOString(),
@@ -4739,6 +5114,7 @@ export function createWorkflowRepository(
           role: 'CLIENT_HIRING_MANAGER',
           status: 'ACTIVE',
           client: { status: 'ACTIVE' },
+          user: { status: 'ACTIVE' },
         },
         select: {
           clientId: true,
@@ -4857,7 +5233,7 @@ export function createWorkflowRepository(
                 status: { not: 'WITHDRAWN' },
                 candidate: { recordStatus: 'ACTIVE' },
               },
-              select: { id: true },
+              select: { id: true, candidateId: true, requisitionId: true },
             },
             interviewProposals: {
               where: {
@@ -4867,7 +5243,11 @@ export function createWorkflowRepository(
                   candidate: { recordStatus: 'ACTIVE' },
                 },
               },
-              select: { id: true },
+              select: {
+                id: true,
+                requisitionId: true,
+                submission: { select: { candidateId: true } },
+              },
             },
           },
           orderBy: { updatedAt: 'desc' },
@@ -4881,9 +5261,11 @@ export function createWorkflowRepository(
               in: [
                 'CANDIDATE_SUBMITTED_TO_CLIENT',
                 'CLIENT_DECISION_RECORDED',
+                'CLIENT_FEEDBACK_RECORDED',
                 'INTERVIEW_PROPOSED',
                 'INTERVIEW_ACCEPTED',
                 'INTERVIEW_REJECTED',
+                'INTERVIEW_PROPOSAL_REJECTED',
                 'INTERVIEW_COMPLETED',
               ],
             },
@@ -4894,36 +5276,110 @@ export function createWorkflowRepository(
             requisition: { select: { title: true } },
             actor: { select: { role: true } },
             client: { select: { name: true } },
+            candidate: { select: { recordStatus: true } },
           },
         }),
       ]);
 
-      const pendingReviews: ClientCandidateReviewItemDto[] = pendingSubmissionsRaw.map((s) => ({
-        submissionId: s.id,
-        candidateCode: maskClientSubmissionRef(s.id),
-        requisitionId: s.requisitionId,
-        requisitionTitle: s.requisition.title,
-        clientId: s.clientId,
-        clientName: s.client.name,
-        submittedAt: s.submittedAt.toISOString(),
-        advisoryScore:
-          s.assessment?.score !== null && s.assessment?.score !== undefined
-            ? Math.round(Number(s.assessment.score))
-            : null,
-        criteriaCount: s.assessment?.criterionAssessments?.length ?? null,
-        status: s.status as ClientCandidateReviewItemDto['status'],
-      }));
+      // Batch-fetch active exact-scope HIRING_USE consents for all candidates referenced on the client dashboard
+      const dashboardCandidateIds = new Set<string>();
+      const dashboardRequisitionIds = new Set<string>();
+      for (const s of pendingSubmissionsRaw) {
+        dashboardCandidateIds.add(s.candidateId);
+        dashboardRequisitionIds.add(s.requisitionId);
+      }
+      for (const p of upcomingProposalsRaw) {
+        dashboardCandidateIds.add(p.submission.candidateId);
+        dashboardRequisitionIds.add(p.requisitionId);
+      }
+      for (const d of recentDecisionsRaw) {
+        dashboardCandidateIds.add(d.submission.candidateId);
+        dashboardRequisitionIds.add(d.submission.requisitionId);
+      }
+      for (const r of activeRequisitionsRaw) {
+        dashboardRequisitionIds.add(r.id);
+        for (const s of r.submissions) {
+          dashboardCandidateIds.add(s.candidateId);
+        }
+        for (const ip of r.interviewProposals) {
+          dashboardCandidateIds.add(ip.submission.candidateId);
+        }
+      }
+      for (const log of recentLogsRaw) {
+        if (log.candidateId) dashboardCandidateIds.add(log.candidateId);
+        if (log.requisitionId) dashboardRequisitionIds.add(log.requisitionId);
+      }
 
-      const upcomingInterviews: InterviewItemDto[] = upcomingProposalsRaw.map((p) => ({
+      const activeDashboardConsents =
+        dashboardCandidateIds.size > 0 && dashboardRequisitionIds.size > 0
+          ? await database.candidateConsent.findMany({
+              where: {
+                organizationId: authenticatedUser.organizationId,
+                candidateId: { in: Array.from(dashboardCandidateIds) },
+                requisitionId: { in: Array.from(dashboardRequisitionIds) },
+                purpose: 'HIRING_USE',
+                status: 'ACTIVE',
+                withdrawnAt: null,
+                policyVersion: { not: '' },
+              },
+              select: {
+                candidateId: true,
+                requisitionId: true,
+              },
+            })
+          : [];
+
+      const consentedDashboardScopes = new Set(
+        activeDashboardConsents.map((c) => `${c.candidateId}:${c.requisitionId}`),
+      );
+      const hasDashboardConsent = (candidateId: string, requisitionId: string): boolean =>
+        consentedDashboardScopes.has(`${candidateId}:${requisitionId}`);
+
+      const consentedPendingSubmissions = pendingSubmissionsRaw.filter((s) =>
+        hasDashboardConsent(s.candidateId, s.requisitionId),
+      );
+      const consentedUpcomingProposals = upcomingProposalsRaw.filter((p) =>
+        hasDashboardConsent(p.submission.candidateId, p.requisitionId),
+      );
+      const consentedRecentDecisions = recentDecisionsRaw.filter((d) =>
+        hasDashboardConsent(d.submission.candidateId, d.submission.requisitionId),
+      );
+      const consentedRecentLogs = recentLogsRaw.filter((log) => {
+        if (log.candidate && log.candidate.recordStatus !== 'ACTIVE') {
+          return false;
+        }
+        if (log.candidateId && log.requisitionId) {
+          return hasDashboardConsent(log.candidateId, log.requisitionId);
+        }
+        return !log.candidateId;
+      });
+
+      const pendingReviews: ClientCandidateReviewItemDto[] = consentedPendingSubmissions.map(
+        (s) => ({
+          submissionId: s.id,
+          candidateCode: maskClientSubmissionRef(s.id),
+          requisitionId: s.requisitionId,
+          requisitionTitle: s.requisition.title,
+          clientId: s.clientId,
+          clientName: s.client.name,
+          submittedAt: s.submittedAt.toISOString(),
+          advisoryScore:
+            s.assessment?.score !== null && s.assessment?.score !== undefined
+              ? Math.round(Number(s.assessment.score))
+              : null,
+          criteriaCount: s.assessment?.criterionAssessments?.length ?? null,
+          status: s.status as ClientCandidateReviewItemDto['status'],
+        }),
+      );
+
+      const upcomingInterviews: InterviewItemDto[] = consentedUpcomingProposals.map((p) => ({
         id: p.id,
         submissionId: p.submissionId,
         requisitionId: p.requisitionId,
         requisitionTitle: p.submission.requisition?.title ?? 'Requisition',
         clientId: p.submission.requisition?.client?.id ?? '',
         clientName: p.submission.requisition?.client?.name ?? 'Client',
-        candidateId: p.submission.candidateId,
         candidateCode: maskClientSubmissionRef(p.submissionId),
-        proposerUserId: p.proposerUserId,
         proposerRole: p.proposerRole,
         startAt: p.startAt.toISOString(),
         endAt: p.endAt.toISOString(),
@@ -4940,7 +5396,7 @@ export function createWorkflowRepository(
         canComplete: false,
       }));
 
-      const recentDecisions: ClientRecentDecisionItemDto[] = recentDecisionsRaw.map((d) => ({
+      const recentDecisions: ClientRecentDecisionItemDto[] = consentedRecentDecisions.map((d) => ({
         id: d.id,
         decision: d.decision as ClientRecentDecisionItemDto['decision'],
         reason: d.reason,
@@ -4955,12 +5411,16 @@ export function createWorkflowRepository(
         clientId: r.clientId,
         clientName: r.client.name,
         status: 'OPEN',
-        activeSubmissionsCount: r.submissions.length,
-        interviewsCount: r.interviewProposals.length,
+        activeSubmissionsCount: r.submissions.filter((s) =>
+          hasDashboardConsent(s.candidateId, s.requisitionId),
+        ).length,
+        interviewsCount: r.interviewProposals.filter((ip) =>
+          hasDashboardConsent(ip.submission.candidateId, ip.requisitionId),
+        ).length,
       }));
 
-      const recentActivity: DashboardActivityItemDto[] = recentLogsRaw.map((log) =>
-        formatAuditLogToActivityItem(log, { maskCandidate: true }),
+      const recentActivity: DashboardActivityItemDto[] = consentedRecentLogs.map((log) =>
+        formatAuditLogToActivityItem({ ...log, candidate: null }, { maskCandidate: true }),
       );
 
       return {

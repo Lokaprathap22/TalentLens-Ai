@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -161,5 +162,21 @@ describe('ConsentPortalPage', () => {
     });
 
     expect(declineSpy).toHaveBeenCalledWith('valid-token', 'Withdrawing my application');
+  });
+
+  it('preserves hash token extraction and scrubs URL hash cleanly under React StrictMode', async () => {
+    window.history.replaceState(null, '', '/consent#token=strict-mode-token-123');
+    const inspectSpy = vi.spyOn(consentApi, 'inspectConsentNotice').mockResolvedValue(MOCK_NOTICE);
+
+    render(
+      <StrictMode>
+        <ConsentPortalPage />
+      </StrictMode>,
+    );
+
+    await waitFor(() => {
+      expect(inspectSpy).toHaveBeenCalledWith('strict-mode-token-123');
+    });
+    expect(window.location.hash).toBe('');
   });
 });

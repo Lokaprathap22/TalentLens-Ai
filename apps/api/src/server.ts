@@ -55,18 +55,20 @@ let workflowService: ReturnType<typeof createWorkflowService> | undefined;
 let authorizationService: ReturnType<typeof createAuthorizationService> | undefined;
 const emailDeliveryService = environment.smtpHost
   ? new TransactionalEmailService({
-      provider: new SmtpEmailProvider({
-        host: environment.smtpHost,
-        port: environment.smtpPort ?? 587,
-        user: environment.smtpUser,
-        pass: environment.smtpPass,
-        fromAddress: environment.emailFrom ?? 'no-reply@talentlens.ai',
-      }),
+    provider: new SmtpEmailProvider({
+      host: environment.smtpHost,
+      port: environment.smtpPort ?? 587,
+      user: environment.smtpUser,
+      pass: environment.smtpPass,
+      secure: environment.smtpSecure,
+      requireTls: environment.smtpRequireTls,
       fromAddress: environment.emailFrom ?? 'no-reply@talentlens.ai',
-    })
+    }),
+    fromAddress: environment.emailFrom ?? 'no-reply@talentlens.ai',
+  })
   : new TransactionalEmailService({
-      provider: new NullEmailProvider(),
-    });
+    provider: new NullEmailProvider(),
+  });
 const extractionProvider = createMultiProviderJdExtractionProvider({
   providerOrder: environment.aiProviderOrder,
   geminiApiKey: environment.geminiApiKey,
@@ -212,6 +214,10 @@ function getAuthorizationService(): ReturnType<typeof createAuthorizationService
   return authorizationService;
 }
 
+const useSecureCookies =
+  environment.nodeEnv === 'production' ||
+  (environment.nodeEnv === 'staging' && environment.appOrigin.startsWith('https://'));
+
 const server = createServer(
   createApp({
     auth: {
@@ -223,7 +229,7 @@ const server = createServer(
       }),
       sessionService: lazySessionService,
       applicationOrigin: environment.appOrigin,
-      isProduction: environment.nodeEnv === 'production',
+      isProduction: useSecureCookies,
     },
     requisitions: {
       service: {
@@ -235,7 +241,7 @@ const server = createServer(
       },
       sessionService: lazySessionService,
       applicationOrigin: environment.appOrigin,
-      isProduction: environment.nodeEnv === 'production',
+      isProduction: useSecureCookies,
     },
     scorecards: {
       service: {
@@ -247,7 +253,7 @@ const server = createServer(
       },
       sessionService: lazySessionService,
       applicationOrigin: environment.appOrigin,
-      isProduction: environment.nodeEnv === 'production',
+      isProduction: useSecureCookies,
     },
     resumes: {
       service: {
@@ -265,7 +271,7 @@ const server = createServer(
       },
       sessionService: lazySessionService,
       applicationOrigin: environment.appOrigin,
-      isProduction: environment.nodeEnv === 'production',
+      isProduction: useSecureCookies,
     },
     consent: {
       consentService: {
@@ -284,7 +290,7 @@ const server = createServer(
       },
       sessionService: lazySessionService,
       applicationOrigin: environment.appOrigin,
-      isProduction: environment.nodeEnv === 'production',
+      isProduction: useSecureCookies,
     },
     assessments: {
       service: {
@@ -294,7 +300,7 @@ const server = createServer(
       },
       sessionService: lazySessionService,
       applicationOrigin: environment.appOrigin,
-      isProduction: environment.nodeEnv === 'production',
+      isProduction: useSecureCookies,
     },
     workflow: {
       service: {
@@ -334,7 +340,7 @@ const server = createServer(
           getAuthorizationService().authorizeClientMembership(...args),
       },
       applicationOrigin: environment.appOrigin,
-      isProduction: environment.nodeEnv === 'production',
+      isProduction: useSecureCookies,
     },
     trustedProxyIps: environment.trustedProxyIps,
   }),

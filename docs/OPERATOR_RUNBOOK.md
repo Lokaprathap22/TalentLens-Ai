@@ -81,40 +81,46 @@ openssl rand -hex 24
 
 ### Mandatory API Environment Variables (`apps/api`):
 
-| Variable                          | Required    | Description                                 | Example / Notes                                                                                                   |
-| :-------------------------------- | :---------- | :------------------------------------------ | :---------------------------------------------------------------------------------------------------------------- |
-| `NODE_ENV`                        | Yes         | Deployment environment mode                 | `production` or `staging`                                                                                         |
-| `PORT`                            | Yes         | HTTP listening port                         | `3000`                                                                                                            |
-| `DATABASE_URL`                    | Yes         | PostgreSQL connection string                | `postgresql://user:pass@postgres:5432/talentlens`                                                                 |
-| `APP_ORIGIN`                      | Yes         | Strict client origin for CSRF & CORS        | `https://app.talentlens.ai` (no trailing slash/path)                                                              |
-| `EMAIL_OUTBOX_ENCRYPTION_KEY`     | Yes         | Primary AES-256-GCM key for outbox          | 64-char hex string (32 bytes)                                                                                     |
-| `EMAIL_OUTBOX_IDEMPOTENCY_SECRET` | Yes         | HMAC key for deterministic outbox hashes    | 64-char hex string (32 bytes)                                                                                     |
-| `STORAGE_DRIVER`                  | Yes         | Resume storage adapter                      | `s3` (mandatory in staging/production)                                                                            |
-| `S3_BUCKET`                       | Yes         | Private S3 bucket name                      | `talentlens-resumes`                                                                                              |
-| `S3_REGION`                       | Yes         | OCI Object Storage region                   | `ap-hyderabad-1`                                                                                                  |
-| `S3_ENDPOINT`                     | Optional    | OCI S3-compatible endpoint URL              | Dedicated: `https://<ns>.compat.objectstorage.ap-hyderabad-1.oci.customer-oci.com` (or generic `oraclecloud.com`) |
-| `S3_ACCESS_KEY_ID`                | Yes         | OCI Customer Secret Key Access Key          | OCI Access Key String                                                                                             |
-| `S3_SECRET_ACCESS_KEY`            | Yes         | OCI Customer Secret Key Secret              | OCI Secret String                                                                                                 |
-| `S3_FORCE_PATH_STYLE`             | Optional    | Enforce path style URL structure            | `true`                                                                                                            |
-| `SCANNER_DRIVER`                  | Yes         | Antivirus scanner driver                    | `clamav`                                                                                                          |
-| `CLAMAV_HOST`                     | Yes         | ClamAV daemon hostname                      | `clamav` (or IP)                                                                                                  |
-| `CLAMAV_PORT`                     | Yes         | ClamAV daemon TCP port                      | `3310`                                                                                                            |
-| `SCANNER_FAIL_CLOSED`             | Yes         | Reject uploads if scanner unreachable       | `true`                                                                                                            |
-| `SMTP_HOST`                       | Yes         | Transactional SMTP server hostname          | `smtp.email.ap-hyderabad-1.oci.oraclecloud.com`                                                                   |
-| `SMTP_PORT`                       | Yes         | SMTP port (587 STARTTLS or 465 SSL)         | `587`                                                                                                             |
-| `SMTP_USER`                       | Optional    | SMTP authentication username                | `ocid1.user.oc1...`                                                                                               |
-| `SMTP_PASS`                       | Optional    | SMTP authentication password                | SMTP password string                                                                                              |
-| `EMAIL_FROM`                      | Yes         | Default sender address                      | `notifications@talentlens.ai`                                                                                     |
-| `GEMINI_API_KEY`                  | Conditional | Google Gemini API key from AI Studio        | `AIzaSy...` (required unless Groq-only mode via `AI_PROVIDER_ORDER=groq`)                                         |
-| `GEMINI_MODEL`                    | Optional    | Primary Free-Tier Gemini model              | `gemini-3.6-flash`                                                                                                |
-| `GEMINI_FALLBACK_MODEL`           | Optional    | Bounded fallback Free-Tier Gemini model     | `gemini-3.5-flash`                                                                                                |
-| `GEMINI_TIMEOUT_MS`               | Optional    | Gemini API timeout in milliseconds          | `90000` (90s)                                                                                                     |
-| `AI_PROVIDER_ORDER`               | Optional    | Ordered comma-separated AI failover chain   | `gemini,groq` (fails over across configured providers without code edits)                                         |
-| `GROQ_API_KEY`                    | Conditional | Groq Cloud API key for independent failover | `gsk_...` (optional for Gemini-only; enable Groq Console Zero Data Retention before production use)               |
-| `GROQ_MODEL`                      | Optional    | Groq structured-output model ID             | `openai/gpt-oss-120b`                                                                                             |
-| `GROQ_BASE_URL`                   | Optional    | Groq OpenAI-compatible API base URL         | `https://api.groq.com/openai/v1` (`https://` mandatory in production/staging)                                     |
-| `GROQ_TIMEOUT_MS`                 | Optional    | Groq HTTP request timeout in ms             | `90000` (90s)                                                                                                     |
-| `ASSESSMENT_PROVIDER`             | Optional    | AI provider engine mode                     | `gemini` \| `groq` \| `auto` (`gemini` default runs ordered failover chain `AI_PROVIDER_ORDER`)                   |
+| Variable                           | Required    | Description                                 | Example / Notes                                                                                                   |
+| :--------------------------------- | :---------- | :------------------------------------------ | :---------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`                         | Yes         | Deployment environment mode                 | `production` or `staging`                                                                                         |
+| `PORT`                             | Yes         | HTTP listening port                         | `3000`                                                                                                            |
+| `DATABASE_URL`                     | Yes         | PostgreSQL connection string                | `postgresql://user:pass@postgres:5432/talentlens`                                                                 |
+| `APP_ORIGIN`                       | Yes         | Strict client origin for CSRF & CORS        | `https://app.talentlens.ai` (no trailing slash/path)                                                              |
+| `TRUSTED_PROXY_IPS`                | Yes         | Trusted reverse-proxy IPs for rate limiting | `172.28.0.10,172.28.0.1,127.0.0.1` (mandatory in `production`)                                                    |
+| `CONSENT_APPROVED_POLICY_VERSIONS` | Yes         | Approved candidate consent policy versions  | `2026-11-v1` (comma-separated)                                                                                    |
+| `EMAIL_OUTBOX_ACTIVE_KEY_ID`       | Optional    | Active outbox encryption key ID             | `v1` (default; increment e.g. `v2` during key rotation)                                                           |
+| `EMAIL_OUTBOX_ENCRYPTION_KEY`      | Yes         | Primary AES-256-GCM key for outbox          | 64-char hex string (32 bytes)                                                                                     |
+| `EMAIL_OUTBOX_PREVIOUS_KEYS`       | Optional    | Retired outbox decryption keys              | Comma-separated `<keyId>:<64-hex>` pairs (e.g. `v1:<old-hex>`); must not collide with active key ID               |
+| `EMAIL_OUTBOX_IDEMPOTENCY_SECRET`  | Yes         | HMAC key for deterministic outbox hashes    | 64-char hex string (32 bytes)                                                                                     |
+| `STORAGE_DRIVER`                   | Yes         | Resume storage adapter                      | `s3` (mandatory in staging/production)                                                                            |
+| `S3_BUCKET`                        | Yes         | Private S3 bucket name                      | `talentlens-resumes`                                                                                              |
+| `S3_REGION`                        | Yes         | OCI Object Storage region                   | `ap-hyderabad-1`                                                                                                  |
+| `S3_ENDPOINT`                      | Optional    | OCI S3-compatible endpoint URL              | Dedicated: `https://<ns>.compat.objectstorage.ap-hyderabad-1.oci.customer-oci.com` (or generic `oraclecloud.com`) |
+| `S3_ACCESS_KEY_ID`                 | Yes         | OCI Customer Secret Key Access Key          | OCI Access Key String                                                                                             |
+| `S3_SECRET_ACCESS_KEY`             | Yes         | OCI Customer Secret Key Secret              | OCI Secret String                                                                                                 |
+| `S3_FORCE_PATH_STYLE`              | Optional    | Enforce path style URL structure            | `true`                                                                                                            |
+| `SCANNER_DRIVER`                   | Yes         | Antivirus scanner driver                    | `clamav`                                                                                                          |
+| `CLAMAV_HOST`                      | Yes         | ClamAV daemon hostname                      | `clamav` (or IP)                                                                                                  |
+| `CLAMAV_PORT`                      | Yes         | ClamAV daemon TCP port                      | `3310`                                                                                                            |
+| `SCANNER_FAIL_CLOSED`              | Yes         | Reject uploads if scanner unreachable       | `true`                                                                                                            |
+| `SMTP_HOST`                        | Yes         | Transactional SMTP server hostname          | `smtp.email.ap-hyderabad-1.oci.oraclecloud.com`                                                                   |
+| `SMTP_PORT`                        | Yes         | SMTP port (587 STARTTLS or 465 SSL)         | `587`                                                                                                             |
+| `SMTP_SECURE`                      | Optional    | Explicit implicit TLS (SMTPS) toggle        | `false` (default `true` when port `465`)                                                                          |
+| `SMTP_REQUIRE_TLS`                 | Optional    | Mandatory STARTTLS enforcement toggle       | `true` (default `true` in `production`/`staging` on all non-SMTPS ports; prevents silent plaintext downgrade)     |
+| `SMTP_USER`                        | Optional    | SMTP authentication username                | `ocid1.user.oc1...`                                                                                               |
+| `SMTP_PASS`                        | Optional    | SMTP authentication password                | SMTP password string                                                                                              |
+| `EMAIL_FROM`                       | Yes         | Default sender address                      | `notifications@talentlens.ai`                                                                                     |
+| `GEMINI_API_KEY`                   | Conditional | Google Gemini API key from AI Studio        | `AIzaSy...` (required unless Groq-only mode via `AI_PROVIDER_ORDER=groq`)                                         |
+| `GEMINI_MODEL`                     | Optional    | Primary Free-Tier Gemini model              | `gemini-3.6-flash`                                                                                                |
+| `GEMINI_FALLBACK_MODEL`            | Optional    | Bounded fallback Free-Tier Gemini model     | `gemini-3.5-flash`                                                                                                |
+| `GEMINI_TIMEOUT_MS`                | Optional    | Gemini API timeout in milliseconds          | `90000` (90s)                                                                                                     |
+| `AI_PROVIDER_ORDER`                | Optional    | Ordered comma-separated AI failover chain   | `gemini,groq` (fails over across configured providers without code edits)                                         |
+| `GROQ_API_KEY`                     | Conditional | Groq Cloud API key for independent failover | `gsk_...` (optional for Gemini-only; enable Groq Console Zero Data Retention before production use)               |
+| `GROQ_MODEL`                       | Optional    | Groq structured-output model ID             | `openai/gpt-oss-120b`                                                                                             |
+| `GROQ_BASE_URL`                    | Optional    | Groq OpenAI-compatible API base URL         | `https://api.groq.com/openai/v1` (`https://` mandatory in production/staging)                                     |
+| `GROQ_TIMEOUT_MS`                  | Optional    | Groq HTTP request timeout in ms             | `90000` (90s)                                                                                                     |
+| `ASSESSMENT_PROVIDER`              | Optional    | AI provider engine mode                     | `gemini` \| `groq` \| `auto` (`gemini` default runs ordered failover chain `AI_PROVIDER_ORDER`)                   |
 
 > [!NOTE]
 > Sessions are stateful and stored in PostgreSQL (`Session` table) via SHA-256 token digests. CSRF tokens are derived dynamically via HMAC-SHA256 from the active session token (`deriveCsrfToken`). No external `SESSION_SECRET` or `CSRF_SECRET` environment variable is required.
@@ -125,11 +131,11 @@ The background worker requires an identical database, storage, SMTP, and crypto 
 
 - `NODE_ENV=production`
 - `DATABASE_URL`
-- `EMAIL_OUTBOX_ENCRYPTION_KEY`
-- `EMAIL_OUTBOX_IDEMPOTENCY_SECRET`
+- `EMAIL_OUTBOX_ACTIVE_KEY_ID` (default `v1`), `EMAIL_OUTBOX_ENCRYPTION_KEY`, `EMAIL_OUTBOX_PREVIOUS_KEYS`, `EMAIL_OUTBOX_IDEMPOTENCY_SECRET`
 - `STORAGE_DRIVER=s3`
 - `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE`
-- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_REQUIRE_TLS`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`
+- `WORKER_SHUTDOWN_GRACE_MS` (optional, default `25000` ms graceful drain window on `SIGTERM`/`SIGINT`)
 - `AI_PROVIDER_ORDER=gemini,groq`, `GEMINI_API_KEY`, `GEMINI_MODEL=gemini-3.6-flash`, `GEMINI_FALLBACK_MODEL=gemini-3.5-flash`, `GEMINI_TIMEOUT_MS=90000`, `GROQ_API_KEY`, `GROQ_MODEL=openai/gpt-oss-120b`, `GROQ_BASE_URL=https://api.groq.com/openai/v1`, `GROQ_TIMEOUT_MS=90000`, `ASSESSMENT_PROVIDER=gemini`
 
 ### Multi-Provider AI Failover & Groq Zero Data Retention (ZDR) Governance
@@ -242,8 +248,16 @@ Database schema changes must NEVER run automatically on every API or Worker repl
 2. **S3 Object Bucket**:
    - Enable S3 Object Versioning to protect against accidental object deletion.
    - Configure lifecycle rules to transition older objects to S3 Glacier Flexible Retrieval if retention policies require long-term archival.
-3. **Keyring Rotation**:
-   - When rotating `EMAIL_OUTBOX_ENCRYPTION_KEY`, move the existing key to `EMAIL_OUTBOX_PREVIOUS_KEYS=v0:<previous-hex>` so historical undelivered outbox records can still be decrypted.
+3. **Keyring Rotation (Zero-Downtime)**:
+   - Both `apps/api` and `apps/worker` share `@talentlens/shared/email-crypto` and must receive identical key settings simultaneously.
+   - To rotate from `v1` to `v2`: generate a new 64-hex key, set `EMAIL_OUTBOX_ACTIVE_KEY_ID=v2`, set `EMAIL_OUTBOX_ENCRYPTION_KEY=<new-64-hex>`, and move the retired key to `EMAIL_OUTBOX_PREVIOUS_KEYS=v1:<old-64-hex>`.
+   - Key IDs must match `/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/`, keys must be strictly 32 bytes (64 valid hex chars or 32 raw bytes), and previous key IDs must never collide with `EMAIL_OUTBOX_ACTIVE_KEY_ID` (startup fails closed on any mismatch).
+4. **Candidate Deletion Reconciliation & Worker Shutdown**:
+   - If object storage returns a transient error (e.g. HTTP 503) during candidate self-deletion confirmation, the API durably sets `Candidate.recordStatus = 'DELETION_PENDING'`, cancels active jobs, erases `email_outbox`, marks the `DeletionRequest` `PARTIALLY_BLOCKED`, and returns HTTP `202` (`status: 'PENDING_RETRY'`). The background worker (`WorkerDeletionReconciler`) automatically retries `REQUESTED` / `PARTIALLY_BLOCKED` / stale `PROCESSING` requests idempotently until S3 and DB erasure complete.
+   - On `SIGTERM` / `SIGINT`, `apps/worker` stops acquiring new jobs/emails/deletions immediately and drains the single in-flight operation for up to `WORKER_SHUTDOWN_GRACE_MS` (default `25000` ms) before disconnecting PostgreSQL.
+5. **Production-Only Operational Changes Requiring Explicit Approval (Not Yet Applied on OCI)**:
+   - **Server-only `docker-compose.oci.yml` forwarding:** Add `EMAIL_OUTBOX_ACTIVE_KEY_ID`, `EMAIL_OUTBOX_PREVIOUS_KEYS`, `SMTP_SECURE`, and `SMTP_REQUIRE_TLS` to both `api` and `worker` services before deploying this release or performing key rotation on OCI.
+   - **Scheduled Daily OCI Backups & Off-Host Replication:** The OCI VM currently contains only manual/release backups from November 9–10, 2026 (`root:root`, mode `700`/`600` in `/var/backups/talentlens`). Disaster recovery is NOT fully operational until an approved daily root `systemd` timer or cron job runs `sudo bash ./scripts/backup.sh --compose-file docker-compose.oci.yml --env-file ../.env.candidate --project-name talentlens --format custom`, encrypts and replicates verified `.dump` + `.sha256` pairs to a private off-host OCI Object Storage bucket, and alerts operators on backup failure or backup age > 24h.
 
 ---
 
@@ -252,12 +266,13 @@ Database schema changes must NEVER run automatically on every API or Worker repl
 > [!WARNING]
 > **RATE LIMITING DEPLOYMENT CONTRACT (Single-Instance API Constraint)**
 >
-> The current release of TalentLens AI uses `express-rate-limit` with an in-memory store for:
+> The current release of TalentLens AI uses `express-rate-limit` with an in-memory store across 14 protected routes:
 >
-> - Recruiter login rate limiting (`10 requests / 15 minutes`).
-> - Candidate consent token inspection (`30 requests / 15 minutes`).
-> - Consent accept/decline actions (`15 requests / 15 minutes`).
-> - Consent withdrawal requests (`10 requests / 15 minutes`).
+> - Auth lifecycle (`10 requests / 15 minutes`): `POST /api/v1/auth/login`, `/auth/activate`, `/auth/password/change`, `/auth/password/reset/request`, `/auth/password/reset/confirm`.
+> - Client member invites (`20 requests / 15 minutes`): `POST /api/v1/clients/:clientId/members`, `/clients/:clientId/members/invite`.
+> - Candidate consent token inspection (`30 requests / 15 minutes`): `POST /api/v1/consent/inspect`.
+> - Candidate consent & deletion confirmations (`15 requests / 15 minutes`): `POST /api/v1/consent/accept`, `/consent/decline`, `/consent/withdraw/confirm`, `/consent/deletion/confirm`.
+> - Candidate withdrawal & deletion requests (`10 requests / 15 minutes`): `POST /api/v1/consent/withdraw/request`, `/consent/deletion/request`.
 >
 > **Operational Rule**:
 >

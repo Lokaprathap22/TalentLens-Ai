@@ -354,3 +354,71 @@ test('13. Actual CLI run-browser-e2e.mjs rejects missing marker and production D
     },
   );
 });
+
+test('14. Guarded TALENTLENS_E2E_PG_PORT override (e.g. 5443) passes on loopback with matching DATABASE_URL', async () => {
+  const localOverride = await assertSafeE2eEnvironment({
+    env: createValidLocalEnv({
+      TALENTLENS_E2E_PG_PORT: '5443',
+      DATABASE_URL:
+        'postgresql://talentlens:talentlens_local_only@127.0.0.1:5443/talentlens_scorecard_test',
+    }),
+    probeDatabaseIdentity: async (expectedDb) => ({
+      databaseName: expectedDb,
+      migrationsTable: '_prisma_migrations',
+    }),
+    probeMailpit: async () => ({ version: 'v1.33.0' }),
+  });
+
+  assert.equal(localOverride.database.port, '5443');
+  assert.equal(localOverride.database.host, '127.0.0.1');
+
+  const composeLoopbackOverride = validateE2eEnvironmentConfig(
+    createValidComposeEnv({
+      TALENTLENS_E2E_PG_PORT: '5443',
+      DATABASE_URL:
+        'postgresql://talentlens:talentlens_local_only@127.0.0.1:5443/talentlens_scorecard_test',
+    }),
+  );
+  assert.equal(composeLoopbackOverride.database.port, '5443');
+});
+
+test('15. Unsafe or mismatched TALENTLENS_E2E_PG_PORT values are rejected', () => {
+  for (const unsafePort of ['5432', '80', 'abc', '70000', '3306']) {
+    assert.throws(
+      () =>
+        validateE2eEnvironmentConfig(
+          createValidLocalEnv({
+            TALENTLENS_E2E_PG_PORT: unsafePort,
+            DATABASE_URL: `postgresql://talentlens:talentlens_local_only@127.0.0.1:${unsafePort}/talentlens_scorecard_test`,
+          }),
+        ),
+      (err) => err instanceof E2eSafetyError && err.category === 'database',
+    );
+  }
+
+  // Mismatched DATABASE_URL port vs TALENTLENS_E2E_PG_PORT rejected
+  assert.throws(
+    () =>
+      validateE2eEnvironmentConfig(
+        createValidLocalEnv({
+          TALENTLENS_E2E_PG_PORT: '5443',
+          DATABASE_URL:
+            'postgresql://talentlens:talentlens_local_only@127.0.0.1:5433/talentlens_scorecard_test',
+        }),
+      ),
+    (err) => err instanceof E2eSafetyError && err.category === 'database',
+  );
+
+  // External host still rejected even with valid port override
+  assert.throws(
+    () =>
+      validateE2eEnvironmentConfig(
+        createValidLocalEnv({
+          TALENTLENS_E2E_PG_PORT: '5443',
+          DATABASE_URL:
+            'postgresql://talentlens:talentlens_local_only@10.0.1.50:5443/talentlens_scorecard_test',
+        }),
+      ),
+    (err) => err instanceof E2eSafetyError && err.category === 'database',
+  );
+});

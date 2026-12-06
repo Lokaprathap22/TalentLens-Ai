@@ -394,7 +394,7 @@ export class WorkerEmailDispatcher {
           return { kind: 'skip' as const, id: peek.id };
         }
 
-        // Recovery: If stale record already exhausted max_attempts, fail it
+        // Recovery: If stale record already exhausted max_attempts, fail it and shred payload
         if (job.attempts >= job.max_attempts) {
           await tx.emailOutbox.update({
             where: { id: job.id },
@@ -402,6 +402,12 @@ export class WorkerEmailDispatcher {
               status: 'FAILED',
               lastErrorCode: 'STALE_LEASE_EXPIRED_MAX_ATTEMPTS_EXHAUSTED',
               lastError: 'Lease expired after maximum attempts exhausted',
+              encryptedPayload: null,
+              keyId: null,
+              recipientEmail: null,
+              subject: null,
+              html: null,
+              text: null,
               leaseToken: null,
               leaseExpiresAt: null,
               lockedBy: null,
@@ -511,6 +517,12 @@ export class WorkerEmailDispatcher {
           AND COALESCE((payload_json->>'erased')::boolean, false) = false
           AND (lease_expires_at IS NULL OR lease_expires_at > clock_timestamp())
       `);
+      console.warn(
+        JSON.stringify({
+          msg: 'Email outbox quarantined unencrypted legacy record',
+          outboxId: claimed.id,
+        }),
+      );
       return true;
     }
 
@@ -525,11 +537,24 @@ export class WorkerEmailDispatcher {
       text = decrypted.text;
     } catch {
       // Tamper or key mismatch detected: fail immediately without transmitting message
+      console.warn(
+        JSON.stringify({
+          msg: 'Email outbox payload decryption failed; record marked FAILED',
+          outboxId: claimed.id,
+          keyId: claimed.keyId ?? null,
+        }),
+      );
       await this.database.$executeRaw(Prisma.sql`
         UPDATE email_outbox
         SET status = 'FAILED',
             last_error = 'Payload decryption or authentication tag verification failed',
             last_error_code = 'PAYLOAD_DECRYPTION_FAILED',
+            encrypted_payload = NULL,
+            key_id = NULL,
+            recipient_email = NULL,
+            subject = NULL,
+            html = NULL,
+            text = NULL,
             lease_token = NULL,
             lease_expires_at = NULL,
             locked_by = NULL,
@@ -619,17 +644,39 @@ export class WorkerEmailDispatcher {
     // Failure path
     const isExhausted = claimed.attempts >= claimed.maxAttempts;
     const isPermanent = Boolean(sendResult.isPermanentFailure);
+    const sanitizeError = (raw: string): string =>
+      raw
+        .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[redacted-email]')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 500);
 
     if (isPermanent || isExhausted) {
       const finalStatus = isPermanent ? 'PERMANENTLY_REJECTED' : 'FAILED';
       const finalErrorCode = isPermanent ? 'PERMANENT_REJECTION' : 'MAX_ATTEMPTS_EXHAUSTED';
-      const errorMsg = sendResult.error ?? 'Email delivery failed';
+      const errorMsg = sanitizeError(sendResult.error ?? 'Email delivery failed');
+
+      console.warn(
+        JSON.stringify({
+          msg: 'Email outbox record reached terminal failure state',
+          outboxId: claimed.id,
+          finalStatus,
+          finalErrorCode,
+          attempts: claimed.attempts,
+        }),
+      );
 
       await this.database.$executeRaw(Prisma.sql`
         UPDATE email_outbox
-        SET status = ${finalStatus},
+        SET status = ${finalStatus}::"EmailDeliveryStatus",
             last_error = ${errorMsg},
             last_error_code = ${finalErrorCode},
+            encrypted_payload = NULL,
+            key_id = NULL,
+            recipient_email = NULL,
+            subject = NULL,
+            html = NULL,
+            text = NULL,
             lease_token = NULL,
             lease_expires_at = NULL,
             locked_by = NULL,
@@ -644,7 +691,7 @@ export class WorkerEmailDispatcher {
     } else {
       // Exponential backoff: 1s, 2s, 4s, 8s, up to 60s max
       const backoffSeconds = Math.min(60, Math.pow(2, claimed.attempts - 1));
-      const errorMsg = sendResult.error ?? 'Transient transmission failure';
+      const errorMsg = sanitizeError(sendResult.error ?? 'Transient transmission failure');
 
       await this.database.$executeRaw(Prisma.sql`
         UPDATE email_outbox

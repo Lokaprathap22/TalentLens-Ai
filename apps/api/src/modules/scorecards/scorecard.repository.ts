@@ -288,10 +288,24 @@ export async function withConcurrencyRetry<T>(operation: () => Promise<T>): Prom
   throw new Error('Unreachable');
 }
 
+class ScorecardDraftNotEditableError extends Error {
+  constructor() {
+    super('Scorecard draft is no longer editable (already approved or archived).');
+    this.name = 'ScorecardDraftNotEditableError';
+  }
+}
+
 export async function lockRequisitionRow(
   transaction: { $queryRaw: PrismaClient['$queryRaw'] },
   requisitionId: string,
+  tenantScope?: { organizationId: string; recruiterId: string },
 ): Promise<void> {
+  if (tenantScope) {
+    await transaction.$queryRaw(
+      Prisma.sql`SELECT id FROM "requisitions" WHERE id = CAST(${requisitionId} AS uuid) AND organization_id = CAST(${tenantScope.organizationId} AS uuid) AND assigned_recruiter_id = CAST(${tenantScope.recruiterId} AS uuid) FOR UPDATE`,
+    );
+    return;
+  }
   await transaction.$queryRaw(
     Prisma.sql`SELECT id FROM "requisitions" WHERE id = CAST(${requisitionId} AS uuid) FOR UPDATE`,
   );
@@ -316,7 +330,10 @@ export function createScorecardRepository(
       return withConcurrencyRetry(() =>
         database.$transaction(
           async (transaction) => {
-            await lockRequisitionRow(transaction, requisition.id);
+            await lockRequisitionRow(transaction, requisition.id, {
+              organizationId: principal.organizationId,
+              recruiterId: principal.userId,
+            });
             const latest = await transaction.scorecardVersion.aggregate({
               where: {
                 requisitionId: requisition.id,
@@ -368,7 +385,10 @@ export function createScorecardRepository(
       return withConcurrencyRetry(() =>
         database.$transaction(
           async (transaction) => {
-            await lockRequisitionRow(transaction, requisition.id);
+            await lockRequisitionRow(transaction, requisition.id, {
+              organizationId: principal.organizationId,
+              recruiterId: principal.userId,
+            });
             const latest = await transaction.scorecardVersion.aggregate({
               where: {
                 requisitionId: requisition.id,
@@ -416,7 +436,10 @@ export function createScorecardRepository(
       return withConcurrencyRetry(() =>
         database.$transaction(
           async (transaction) => {
-            await lockRequisitionRow(transaction, requisition.id);
+            await lockRequisitionRow(transaction, requisition.id, {
+              organizationId: principal.organizationId,
+              recruiterId: principal.userId,
+            });
             const source = await transaction.scorecardVersion.findFirst({
               where: {
                 ...scope(requisition.id, principal.organizationId, principal.userId),
@@ -537,165 +560,216 @@ export function createScorecardRepository(
     },
 
     async updateDraft(principal, requisitionId, scorecardId, input) {
-      return database.$transaction(async (transaction) => {
-        const current = await transaction.scorecardVersion.findFirst({
-          where: {
-            ...scope(requisitionId, principal.organizationId, principal.userId),
-            id: scorecardId,
-            status: 'DRAFT',
-          },
-          select: { id: true, weightsJson: true },
-        });
-        if (!current) return null;
+      try {
+        return await withConcurrencyRetry(() =>
+          database.$transaction(async (transaction) => {
+            // Serialize draft edits strictly against concurrent approve/createDraft on the same requisition
+            if (typeof (transaction as { $queryRaw?: unknown }).$queryRaw === 'function') {
+              await lockRequisitionRow(transaction, requisitionId, {
+                organizationId: principal.organizationId,
+                recruiterId: principal.userId,
+              });
+            }
 
-        if (input.criteria) {
-          const existingCriteria = await transaction.scorecardCriterion.findMany({
-            where: { scorecardVersionId: scorecardId },
-            select: { id: true, key: true, ruleJson: true },
-          });
-          const existingById = new Map(
-            existingCriteria.map((criterion) => [criterion.id, criterion]),
-          );
-          const seenIncomingIds = new Set<string>();
-          for (const criterion of input.criteria) {
-            if (criterion.id !== undefined) {
-              if (!existingById.has(criterion.id)) {
-                throw new ScorecardCriterionScopeError();
+            const current = await transaction.scorecardVersion.findFirst({
+              where: {
+                ...scope(requisitionId, principal.organizationId, principal.userId),
+                id: scorecardId,
+                status: 'DRAFT',
+              },
+              select: { id: true, weightsJson: true },
+            });
+            if (!current) return null;
+
+            if (input.criteria) {
+              const existingCriteria = await transaction.scorecardCriterion.findMany({
+                where: { scorecardVersionId: scorecardId },
+                select: { id: true, key: true, ruleJson: true },
+              });
+              const existingById = new Map(
+                existingCriteria.map((criterion) => [criterion.id, criterion]),
+              );
+              const seenIncomingIds = new Set<string>();
+              for (const criterion of input.criteria) {
+                if (criterion.id !== undefined) {
+                  if (!existingById.has(criterion.id)) {
+                    throw new ScorecardCriterionScopeError();
+                  }
+                  if (seenIncomingIds.has(criterion.id)) {
+                    throw new ScorecardCriterionKeyConflictError();
+                  }
+                  seenIncomingIds.add(criterion.id);
+                }
               }
-              if (seenIncomingIds.has(criterion.id)) {
-                throw new ScorecardCriterionKeyConflictError();
+
+              const reservedKeys = new Set(
+                existingCriteria
+                  .filter((criterion) => !seenIncomingIds.has(criterion.id))
+                  .map((criterion) => criterion.key.toLowerCase()),
+              );
+
+              const resolvedKeys = input.criteria.map((criterion) => {
+                const explicitKey = criterion.key?.trim();
+                if (explicitKey) {
+                  return explicitKey;
+                }
+                if (criterion.id !== undefined) {
+                  return existingById.get(criterion.id)!.key;
+                }
+                return null;
+              });
+
+              for (const key of resolvedKeys) {
+                if (key === null) continue;
+                const normalized = key.toLowerCase();
+                if (reservedKeys.has(normalized)) {
+                  throw new ScorecardCriterionKeyConflictError();
+                }
+                reservedKeys.add(normalized);
               }
-              seenIncomingIds.add(criterion.id);
+
+              let manualKeyCounter = 1;
+              const allocateUniqueManualKey = (): string => {
+                while (reservedKeys.has(`manual-${manualKeyCounter}`)) {
+                  manualKeyCounter += 1;
+                }
+                const key = `manual-${manualKeyCounter}`;
+                reservedKeys.add(key.toLowerCase());
+                return key;
+              };
+
+              try {
+                for (let index = 0; index < input.criteria.length; index += 1) {
+                  const criterion = input.criteria[index]!;
+                  const assignedKey = resolvedKeys[index] ?? allocateUniqueManualKey();
+
+                  if (criterion.id !== undefined) {
+                    const existing = existingById.get(criterion.id);
+                    const existingRule = existing ? jsonRecord(existing.ruleJson) : {};
+                    await transaction.scorecardCriterion.updateMany({
+                      where: { id: criterion.id, scorecardVersionId: scorecardId },
+                      data: {
+                        key: assignedKey,
+                        label: criterion.label,
+                        category: criterion.category,
+                        requirementType: criterion.requirementType,
+                        weight: criterion.weight,
+                        ruleJson: jsonInput({
+                          ...existingRule,
+                          description: criterion.description,
+                          ...(criterion.evidence ? { evidence: criterion.evidence } : {}),
+                        }),
+                        active: criterion.active,
+                        displayOrder: criterion.displayOrder,
+                      },
+                    });
+                  } else {
+                    await transaction.scorecardCriterion.create({
+                      data: {
+                        scorecardVersionId: scorecardId,
+                        key: assignedKey,
+                        label: criterion.label,
+                        category: criterion.category,
+                        requirementType: criterion.requirementType,
+                        weight: criterion.weight,
+                        ruleJson: jsonInput({
+                          description: criterion.description,
+                          ...(criterion.evidence ? { evidence: criterion.evidence } : {}),
+                        }),
+                        active: criterion.active,
+                        displayOrder: criterion.displayOrder,
+                      },
+                    });
+                  }
+                }
+              } catch (error) {
+                if (
+                  error instanceof Prisma.PrismaClientKnownRequestError &&
+                  error.code === 'P2002'
+                ) {
+                  throw new ScorecardCriterionKeyConflictError();
+                }
+                throw error;
+              }
             }
-          }
 
-          const reservedKeys = new Set(
-            existingCriteria
-              .filter((criterion) => !seenIncomingIds.has(criterion.id))
-              .map((criterion) => criterion.key.toLowerCase()),
-          );
-
-          const resolvedKeys = input.criteria.map((criterion) => {
-            const explicitKey = criterion.key?.trim();
-            if (explicitKey) {
-              return explicitKey;
-            }
-            if (criterion.id !== undefined) {
-              return existingById.get(criterion.id)!.key;
-            }
-            return null;
-          });
-
-          for (const key of resolvedKeys) {
-            if (key === null) continue;
-            const normalized = key.toLowerCase();
-            if (reservedKeys.has(normalized)) {
-              throw new ScorecardCriterionKeyConflictError();
-            }
-            reservedKeys.add(normalized);
-          }
-
-          let manualKeyCounter = 1;
-          const allocateUniqueManualKey = (): string => {
-            while (reservedKeys.has(`manual-${manualKeyCounter}`)) {
-              manualKeyCounter += 1;
-            }
-            const key = `manual-${manualKeyCounter}`;
-            reservedKeys.add(key.toLowerCase());
-            return key;
-          };
-
-          try {
-            for (let index = 0; index < input.criteria.length; index += 1) {
-              const criterion = input.criteria[index]!;
-              const assignedKey = resolvedKeys[index] ?? allocateUniqueManualKey();
-
-              if (criterion.id !== undefined) {
-                const existing = existingById.get(criterion.id);
-                const existingRule = existing ? jsonRecord(existing.ruleJson) : {};
-                await transaction.scorecardCriterion.updateMany({
-                  where: { id: criterion.id, scorecardVersionId: scorecardId },
-                  data: {
-                    key: assignedKey,
-                    label: criterion.label,
-                    category: criterion.category,
-                    requirementType: criterion.requirementType,
-                    weight: criterion.weight,
-                    ruleJson: jsonInput({
-                      ...existingRule,
-                      description: criterion.description,
-                      ...(criterion.evidence ? { evidence: criterion.evidence } : {}),
+            const versionUpdateData =
+              input.weights === undefined
+                ? { updatedAt: new Date() }
+                : {
+                    weightsJson: jsonInput({
+                      ...jsonRecord(current.weightsJson),
+                      contractVersion: 1,
+                      scoring: input.weights,
                     }),
-                    active: criterion.active,
-                    displayOrder: criterion.displayOrder,
-                  },
-                });
-              } else {
-                await transaction.scorecardCriterion.create({
-                  data: {
-                    scorecardVersionId: scorecardId,
-                    key: assignedKey,
-                    label: criterion.label,
-                    category: criterion.category,
-                    requirementType: criterion.requirementType,
-                    weight: criterion.weight,
-                    ruleJson: jsonInput({
-                      description: criterion.description,
-                      ...(criterion.evidence ? { evidence: criterion.evidence } : {}),
-                    }),
-                    active: criterion.active,
-                    displayOrder: criterion.displayOrder,
-                  },
-                });
-              }
-            }
-          } catch (error) {
-            if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-              throw new ScorecardCriterionKeyConflictError();
-            }
-            throw error;
-          }
-        }
+                    updatedAt: new Date(),
+                  };
 
-        await transaction.scorecardVersion.update({
-          where: { id: scorecardId },
-          data:
-            input.weights === undefined
-              ? {}
-              : {
-                  weightsJson: jsonInput({
-                    ...jsonRecord(current.weightsJson),
-                    contractVersion: 1,
-                    scoring: input.weights,
-                  }),
+            if (typeof transaction.scorecardVersion.updateMany === 'function') {
+              const versionUpdate = await transaction.scorecardVersion.updateMany({
+                where: {
+                  ...scope(requisitionId, principal.organizationId, principal.userId),
+                  id: scorecardId,
+                  status: 'DRAFT',
                 },
-        });
-        await transaction.auditLog.create({
-          data: {
-            organizationId: principal.organizationId,
-            actorId: principal.userId,
-            action: 'SCORECARD_DRAFT_UPDATED',
-            resourceType: 'ScorecardVersion',
-            resourceId: scorecardId,
-            requisitionId,
-            metadataJson: { criteriaUpdated: input.criteria?.length ?? 0 },
-          },
-        });
-        const updated = await transaction.scorecardVersion.findFirst({
-          where: {
-            ...scope(requisitionId, principal.organizationId, principal.userId),
-            id: scorecardId,
-          },
-          select: scorecardSelect,
-        });
-        return updated ? toRecord(updated) : null;
-      });
+                data: versionUpdateData,
+              });
+              if (versionUpdate.count !== 1) {
+                // Force full transaction rollback so criterion mutations never persist on an APPROVED scorecard
+                throw new ScorecardDraftNotEditableError();
+              }
+            } else {
+              await transaction.scorecardVersion.update({
+                where: { id: scorecardId },
+                data:
+                  input.weights === undefined
+                    ? {}
+                    : {
+                        weightsJson: jsonInput({
+                          ...jsonRecord(current.weightsJson),
+                          contractVersion: 1,
+                          scoring: input.weights,
+                        }),
+                      },
+              });
+            }
+
+            await transaction.auditLog.create({
+              data: {
+                organizationId: principal.organizationId,
+                actorId: principal.userId,
+                action: 'SCORECARD_DRAFT_UPDATED',
+                resourceType: 'ScorecardVersion',
+                resourceId: scorecardId,
+                requisitionId,
+                metadataJson: { criteriaUpdated: input.criteria?.length ?? 0 },
+              },
+            });
+            const updated = await transaction.scorecardVersion.findFirst({
+              where: {
+                ...scope(requisitionId, principal.organizationId, principal.userId),
+                id: scorecardId,
+              },
+              select: scorecardSelect,
+            });
+            return updated ? toRecord(updated) : null;
+          }),
+        );
+      } catch (err: unknown) {
+        if (err instanceof ScorecardDraftNotEditableError) {
+          return null;
+        }
+        throw err;
+      }
     },
 
     async approve(principal, requisitionId, scorecardId) {
       return withConcurrencyRetry(() =>
         database.$transaction(async (transaction) => {
-          await lockRequisitionRow(transaction, requisitionId);
+          await lockRequisitionRow(transaction, requisitionId, {
+            organizationId: principal.organizationId,
+            recruiterId: principal.userId,
+          });
           const current = await transaction.scorecardVersion.findFirst({
             where: {
               ...scope(requisitionId, principal.organizationId, principal.userId),

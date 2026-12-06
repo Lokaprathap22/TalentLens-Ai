@@ -196,6 +196,20 @@ describe.skipIf(!RUN_INTEGRATION)('Interviews PostgreSQL Integration Suite', () 
       },
     });
 
+    await db.candidateConsent.create({
+      data: {
+        organizationId: org.id,
+        candidateId: candidate.id,
+        requisitionId: requisition.id,
+        purpose: 'HIRING_USE',
+        status: 'ACTIVE',
+        policyVersion: '2026-11-v1',
+        noticeTextHash: `hash-interview-${candidate.id}`,
+        captureMethod: 'RECRUITER_RECORDED',
+        capturedAt: new Date(),
+      },
+    });
+
     return {
       org,
       recruiter,
@@ -348,6 +362,20 @@ describe.skipIf(!RUN_INTEGRATION)('Interviews PostgreSQL Integration Suite', () 
         organizationId: fx.org.id,
         candidateCode: `CAN-C2-${suffix2.toUpperCase()}`,
         recordStatus: 'ACTIVE',
+      },
+    });
+
+    await db.candidateConsent.create({
+      data: {
+        organizationId: fx.org.id,
+        candidateId: cand2.id,
+        requisitionId: req2.id,
+        purpose: 'HIRING_USE',
+        status: 'ACTIVE',
+        policyVersion: '2026-11-v1',
+        noticeTextHash: `hash-interview-c2-${cand2.id}`,
+        captureMethod: 'RECRUITER_RECORDED',
+        capturedAt: new Date(),
       },
     });
 

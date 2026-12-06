@@ -128,17 +128,32 @@ export function useClientPortal(): UseClientPortalResult {
     };
   }, []);
 
+  // Track latest request versions and active selection to prevent stale overwrites
+  const submissionsVersionRef = useRef(0);
+  const activeSelectionRef = useRef<{ clientId: string | null; submissionId: string | null }>({
+    clientId: selectedClientId,
+    submissionId: selectedSubmissionId,
+  });
+
+  useEffect(() => {
+    activeSelectionRef.current = {
+      clientId: selectedClientId,
+      submissionId: selectedSubmissionId,
+    };
+  }, [selectedClientId, selectedSubmissionId]);
+
   // Fetch submissions when selected client changes
   const loadSubmissions = useCallback(async (clientId: string) => {
+    const version = ++submissionsVersionRef.current;
     setStatus('loading');
     setError(null);
     try {
       const result = await listClientSubmissions(clientId);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || submissionsVersionRef.current !== version) return;
       setSubmissions(result);
       setStatus('ready');
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || submissionsVersionRef.current !== version) return;
       setError(
         resolveClientPortalErrorMessage(
           err,
@@ -164,6 +179,7 @@ export function useClientPortal(): UseClientPortalResult {
 
     return () => {
       isCancelled = true;
+      submissionsVersionRef.current += 1;
     };
   }, [selectedClientId, loadSubmissions]);
 
@@ -208,6 +224,7 @@ export function useClientPortal(): UseClientPortalResult {
   }, [selectedSubmissionId, selectedClientId]);
 
   const setSelectedClientId = useCallback((id: string) => {
+    submissionsVersionRef.current += 1;
     setSelectedClientIdState(id);
     setSelectedSubmissionId(null);
     setSelectedDetail(null);
@@ -229,15 +246,21 @@ export function useClientPortal(): UseClientPortalResult {
     async (input: ClientFeedbackInput) => {
       if (!selectedClientId || !selectedSubmissionId) return;
 
+      const targetClientId = selectedClientId;
+      const targetSubmissionId = selectedSubmissionId;
       setIsSubmittingFeedback(true);
       setFeedbackError(null);
 
       try {
-        await recordClientFeedback(selectedClientId, selectedSubmissionId, input);
+        await recordClientFeedback(targetClientId, targetSubmissionId, input);
 
-        // Refresh detail
-        const updatedDetail = await getClientSubmission(selectedClientId, selectedSubmissionId);
-        if (mountedRef.current) {
+        // Refresh detail only if the same submission is still selected
+        const updatedDetail = await getClientSubmission(targetClientId, targetSubmissionId);
+        if (
+          mountedRef.current &&
+          activeSelectionRef.current.clientId === targetClientId &&
+          activeSelectionRef.current.submissionId === targetSubmissionId
+        ) {
           setSelectedDetail(updatedDetail);
         }
 
@@ -266,15 +289,21 @@ export function useClientPortal(): UseClientPortalResult {
     async (input: ClientInterviewProposalInput) => {
       if (!selectedClientId || !selectedSubmissionId) return;
 
+      const targetClientId = selectedClientId;
+      const targetSubmissionId = selectedSubmissionId;
       setIsInterviewLoading(true);
       setInterviewError(null);
 
       try {
-        await clientProposeInterview(selectedClientId, selectedSubmissionId, input);
+        await clientProposeInterview(targetClientId, targetSubmissionId, input);
 
-        // Refresh detail
-        const updatedDetail = await getClientSubmission(selectedClientId, selectedSubmissionId);
-        if (mountedRef.current) {
+        // Refresh detail only if the same submission is still selected
+        const updatedDetail = await getClientSubmission(targetClientId, targetSubmissionId);
+        if (
+          mountedRef.current &&
+          activeSelectionRef.current.clientId === targetClientId &&
+          activeSelectionRef.current.submissionId === targetSubmissionId
+        ) {
           setSelectedDetail(updatedDetail);
         }
 
@@ -303,15 +332,21 @@ export function useClientPortal(): UseClientPortalResult {
     async (proposalId: string) => {
       if (!selectedClientId || !selectedSubmissionId) return;
 
+      const targetClientId = selectedClientId;
+      const targetSubmissionId = selectedSubmissionId;
       setIsInterviewLoading(true);
       setInterviewError(null);
 
       try {
-        await clientAcceptInterviewProposal(selectedClientId, selectedSubmissionId, proposalId);
+        await clientAcceptInterviewProposal(targetClientId, targetSubmissionId, proposalId);
 
-        // Refresh detail
-        const updatedDetail = await getClientSubmission(selectedClientId, selectedSubmissionId);
-        if (mountedRef.current) {
+        // Refresh detail only if the same submission is still selected
+        const updatedDetail = await getClientSubmission(targetClientId, targetSubmissionId);
+        if (
+          mountedRef.current &&
+          activeSelectionRef.current.clientId === targetClientId &&
+          activeSelectionRef.current.submissionId === targetSubmissionId
+        ) {
           setSelectedDetail(updatedDetail);
         }
 
@@ -337,20 +372,21 @@ export function useClientPortal(): UseClientPortalResult {
     async (proposalId: string, reason: string) => {
       if (!selectedClientId || !selectedSubmissionId) return;
 
+      const targetClientId = selectedClientId;
+      const targetSubmissionId = selectedSubmissionId;
       setIsInterviewLoading(true);
       setInterviewError(null);
 
       try {
-        await clientRejectInterviewProposal(
-          selectedClientId,
-          selectedSubmissionId,
-          proposalId,
-          reason,
-        );
+        await clientRejectInterviewProposal(targetClientId, targetSubmissionId, proposalId, reason);
 
-        // Refresh detail
-        const updatedDetail = await getClientSubmission(selectedClientId, selectedSubmissionId);
-        if (mountedRef.current) {
+        // Refresh detail only if the same submission is still selected
+        const updatedDetail = await getClientSubmission(targetClientId, targetSubmissionId);
+        if (
+          mountedRef.current &&
+          activeSelectionRef.current.clientId === targetClientId &&
+          activeSelectionRef.current.submissionId === targetSubmissionId
+        ) {
           setSelectedDetail(updatedDetail);
         }
 

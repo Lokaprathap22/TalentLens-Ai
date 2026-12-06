@@ -18,9 +18,9 @@ function isValidInterviewItem(value: unknown): value is InterviewItem {
     typeof r['requisitionTitle'] === 'string' &&
     typeof r['clientId'] === 'string' &&
     typeof r['clientName'] === 'string' &&
-    typeof r['candidateId'] === 'string' &&
+    (r['candidateId'] === undefined || typeof r['candidateId'] === 'string') &&
     typeof r['candidateCode'] === 'string' &&
-    typeof r['proposerUserId'] === 'string' &&
+    (r['proposerUserId'] === undefined || typeof r['proposerUserId'] === 'string') &&
     (r['proposerRole'] === 'RECRUITER' || r['proposerRole'] === 'CLIENT_HIRING_MANAGER') &&
     typeof r['startAt'] === 'string' &&
     typeof r['endAt'] === 'string' &&

@@ -355,4 +355,152 @@ describe('Candidate Deletion & Right to Erasure State Machine', () => {
     expect(mockTx.$executeRaw).not.toHaveBeenCalled();
     expect(mockTx.candidate.findFirst).not.toHaveBeenCalled();
   });
+
+  it('confirmCandidateDeletion returns PENDING_RETRY (not COMPLETED) when S3 fails with transient 503', async () => {
+    let requestStatusUpdated: string | null = null;
+
+    const mockTx = {
+      candidateDeletionVerification: {
+        findUnique: vi.fn().mockResolvedValue({
+          organizationId,
+          candidateId,
+          status: 'PENDING',
+          expiresAt: new Date(Date.now() + 3600_000),
+        }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      candidate: {
+        findFirst: vi.fn().mockResolvedValue({ id: candidateId, recordStatus: 'ACTIVE' }),
+        update: vi.fn().mockResolvedValue({ id: candidateId, recordStatus: 'DELETION_PENDING' }),
+      },
+      processingJob: {
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      deletionRequest: {
+        create: vi.fn().mockResolvedValue({
+          id: requestId,
+          organizationId,
+          candidateId,
+          requestedById: null,
+          status: 'REQUESTED',
+          requestedAt: new Date(),
+          processedAt: null,
+          resultSummary: null,
+        }),
+      },
+      auditLog: {
+        create: vi.fn().mockResolvedValue({ id: 'audit-del-1' }),
+      },
+    };
+
+    const mockDb = {
+      $transaction: vi.fn().mockImplementation(async (callback) => callback(mockTx)),
+      deletionRequest: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: requestId,
+          organizationId,
+          candidateId,
+          status: 'REQUESTED',
+          requestedById: null,
+        }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        update: vi.fn().mockImplementation((args) => {
+          requestStatusUpdated = args.data.status;
+          return Promise.resolve({});
+        }),
+      },
+      resumeDocument: {
+        findMany: vi.fn().mockResolvedValue([{ id: 'res-1', objectKey: 'org-1/res-1.pdf' }]),
+      },
+    };
+
+    const repository = createConsentRepository(mockDb as never);
+    const s3Outage = vi.fn().mockRejectedValue(new Error('S3 delete failed with HTTP 503'));
+
+    const res = await repository.confirmCandidateDeletion('valid-hash', s3Outage);
+
+    expect(res).not.toBeNull();
+    expect(res?.status).toBe('PENDING_RETRY');
+    expect(res?.deletionRequestId).toBe(requestId);
+    expect(requestStatusUpdated).toBe('PARTIALLY_BLOCKED');
+  });
+
+  it('createDeletionRequest is idempotent on DELETION_PENDING and never regresses DELETED candidates', async () => {
+    const existingReq = {
+      id: requestId,
+      organizationId,
+      candidateId,
+      requestedById: recruiterId,
+      status: 'PARTIALLY_BLOCKED' as const,
+      requestedAt: new Date(),
+      processedAt: null,
+      resultSummary: 'Retryable',
+    };
+
+    const mockTxPending = {
+      candidate: {
+        findFirst: vi.fn().mockResolvedValue({ id: candidateId, recordStatus: 'DELETION_PENDING' }),
+        update: vi.fn(),
+      },
+      processingJob: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      deletionRequest: {
+        findFirst: vi.fn().mockResolvedValue(existingReq),
+        create: vi.fn(),
+      },
+    };
+
+    const repoPending = createConsentRepository({
+      $transaction: vi.fn().mockImplementation(async (cb) => cb(mockTxPending)),
+    } as never);
+
+    const pendingResult = await repoPending.createDeletionRequest(
+      organizationId,
+      candidateId,
+      recruiterId,
+    );
+    expect(pendingResult.id).toBe(requestId);
+    expect(pendingResult.status).toBe('PARTIALLY_BLOCKED');
+    expect(mockTxPending.deletionRequest.create).not.toHaveBeenCalled();
+
+    const mockTxDeleted = {
+      candidate: {
+        findFirst: vi.fn().mockResolvedValue({ id: candidateId, recordStatus: 'DELETED' }),
+        update: vi.fn(),
+      },
+      deletionRequest: {
+        findFirst: vi.fn().mockResolvedValue(null),
+        create: vi.fn(),
+      },
+    };
+
+    const repoDeleted = createConsentRepository({
+      $transaction: vi.fn().mockImplementation(async (cb) => cb(mockTxDeleted)),
+    } as never);
+
+    await expect(
+      repoDeleted.createDeletionRequest(organizationId, candidateId, recruiterId),
+    ).rejects.toThrow('Candidate has already been permanently deleted');
+    expect(mockTxDeleted.candidate.update).not.toHaveBeenCalled();
+  });
+
+  it('processDeletion rejects concurrent overlapping execution with DeletionInProgressError', async () => {
+    const mockDb = {
+      deletionRequest: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: requestId,
+          organizationId,
+          candidateId,
+          status: 'PROCESSING',
+          requestedById: recruiterId,
+          processedAt: new Date(),
+        }),
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
+    };
+
+    const repository = createConsentRepository(mockDb as never);
+    await expect(
+      repository.processDeletion(organizationId, requestId, vi.fn(), recruiterId),
+    ).rejects.toThrow('Deletion request is already being processed');
+  });
 });

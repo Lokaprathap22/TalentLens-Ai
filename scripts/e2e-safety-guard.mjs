@@ -70,6 +70,37 @@ function parseUrlSafe(rawValue, category, fieldName) {
   }
 }
 
+const DEFAULT_ISOLATED_HOST_PG_PORT = '5433';
+
+/**
+ * Strictly validate an optional isolated loopback PostgreSQL host port override.
+ * Default remains 5433; standard port 5432 and privileged/out-of-range ports are rejected.
+ *
+ * @param {string | undefined} rawPort
+ */
+function resolveIsolatedHostDbPort(rawPort) {
+  const trimmed = rawPort?.trim();
+  if (!trimmed) {
+    return DEFAULT_ISOLATED_HOST_PG_PORT;
+  }
+  if (!/^\d{4,5}$/.test(trimmed)) {
+    throw new E2eSafetyError(
+      'database',
+      `Invalid TALENTLENS_E2E_PG_PORT "${trimmed}". Expected an isolated loopback port in 5433-5999 or 15432-65535.`,
+    );
+  }
+  const portNum = Number(trimmed);
+  const isAllowedRange =
+    (portNum >= 5433 && portNum <= 5999) || (portNum >= 15432 && portNum <= 65535);
+  if (portNum === 5432 || !isAllowedRange) {
+    throw new E2eSafetyError(
+      'database',
+      `Refusing TALENTLENS_E2E_PG_PORT "${trimmed}". Port 5432 and ports outside 5433-5999 / 15432-65535 are forbidden.`,
+    );
+  }
+  return String(portNum);
+}
+
 /**
  * Validate environment variables positively identifying the isolated E2E test topology.
  * Never logs credentials or full URLs.
@@ -138,8 +169,13 @@ export function validateE2eEnvironmentConfig(env) {
     );
   }
 
+  const expectedLocalDbPort = resolveIsolatedHostDbPort(env.TALENTLENS_E2E_PG_PORT);
   const expectedDbPort =
-    marker === 'compose-isolated' ? topology.dbPortByHost[dbHost] : topology.dbPort;
+    marker === 'compose-isolated'
+      ? dbHost === 'postgres'
+        ? topology.dbPortByHost.postgres
+        : expectedLocalDbPort
+      : expectedLocalDbPort;
   const dbPort = dbUrl.port || '5432';
   if (dbPort !== expectedDbPort) {
     throw new E2eSafetyError(

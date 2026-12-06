@@ -149,13 +149,27 @@ export function createAssessmentService(repository: AssessmentRepository): Asses
         };
       }
 
-      // 4. Enqueue new assessment job
-      const created = await repository.enqueueAssessmentJob(
-        principal,
-        requisitionId,
-        context.candidateId,
-        resumeDocumentId,
-      );
+      // 4. Enqueue new assessment job (transactional lock re-checks active candidate, consent, and duplicate active job)
+      let created: { jobId: string; batchId: string; status: string; isExisting?: boolean };
+      try {
+        created = await repository.enqueueAssessmentJob(
+          principal,
+          requisitionId,
+          context.candidateId,
+          resumeDocumentId,
+        );
+      } catch (err: unknown) {
+        if (
+          err instanceof Error &&
+          (err.message === 'CANDIDATE_DELETION_PENDING' ||
+            err.message === 'ASSESSMENT_CONSENT_REQUIRED')
+        ) {
+          throw new AssessmentConsentRequiredError(
+            'Assessment cannot be enqueued: candidate is pending deletion or lacks active consent for this requisition.',
+          );
+        }
+        throw err;
+      }
 
       return {
         job: {
@@ -165,14 +179,14 @@ export function createAssessmentService(repository: AssessmentRepository): Asses
           candidateId: context.candidateId,
           resumeDocumentId,
           jobType: 'ASSESS_CANDIDATE',
-          status: 'QUEUED',
+          status: created.status as ProcessingJobStatus,
           attempts: 0,
           lastErrorCode: null,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         },
         assessment: null,
-        isExisting: false,
+        isExisting: Boolean(created.isExisting),
       };
     },
 

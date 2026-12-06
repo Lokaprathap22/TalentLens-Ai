@@ -467,10 +467,30 @@ export function createResumeRepository(
           let resume: { id: string; parseStatus: string };
 
           if (file.candidateId) {
+            // Lock candidate row first to prevent concurrent attachment to DELETION_PENDING / DELETED candidates
+            if (typeof (tx as { $queryRaw?: unknown }).$queryRaw === 'function') {
+              const lockedRows = await tx.$queryRaw<Array<{ id: string; record_status: string }>>(
+                Prisma.sql`
+                  SELECT id, record_status
+                  FROM "candidates"
+                  WHERE id = ${file.candidateId}::uuid
+                    AND organization_id = ${principal.organizationId}::uuid
+                  FOR UPDATE
+                `,
+              );
+              if (!lockedRows[0]) {
+                throw new Error('CANDIDATE_NOT_FOUND');
+              }
+              if (lockedRows[0].record_status !== 'ACTIVE') {
+                throw new Error('CANDIDATE_DELETION_PENDING');
+              }
+            }
+
             const existingCandidate = await tx.candidate.findFirst({
               where: {
                 id: file.candidateId,
                 organizationId: principal.organizationId,
+                recordStatus: 'ACTIVE',
               },
               include: {
                 resumes: {
@@ -772,13 +792,17 @@ export function createResumeRepository(
             resume_document_id: string | null;
             organization_id: string;
             requisition_id: string;
+            candidate_record_status: string | null;
           }>
         >(
           Prisma.sql`
-            SELECT pj.id, pj.status, pj.attempts, pj.resume_document_id, pj.organization_id, pb.requisition_id
+            SELECT pj.id, pj.status, pj.attempts, pj.resume_document_id, pj.organization_id, pb.requisition_id, c.record_status AS candidate_record_status
             FROM "processing_jobs" pj
             JOIN "processing_batches" pb ON pb.id = pj.batch_id
-            WHERE (
+            LEFT JOIN "resume_documents" rd ON rd.id = pj.resume_document_id
+            LEFT JOIN "candidates" c ON c.id = rd.candidate_id
+            WHERE pj.job_type = 'EXTRACT_TEXT'
+              AND (
               (pj.status = 'QUEUED')
               OR (
                 pj.status = 'RETRYABLE_FAILURE'
@@ -797,7 +821,7 @@ export function createResumeRepository(
             )
             ORDER BY pj.created_at ASC
             LIMIT 1
-            FOR UPDATE SKIP LOCKED
+            FOR UPDATE OF pj SKIP LOCKED
           `,
         );
 
@@ -846,10 +870,30 @@ export function createResumeRepository(
           return null;
         }
 
+        // 2b. Candidate deletion guard: fail closed if candidate is DELETION_PENDING / DELETED
+        if (
+          candidateJob.candidate_record_status &&
+          candidateJob.candidate_record_status !== 'ACTIVE'
+        ) {
+          await tx.processingJob.update({
+            where: { id: candidateJob.id },
+            data: {
+              status: 'FAILED',
+              lastErrorCode: 'CANDIDATE_DELETION_PENDING',
+              finishedAt: new Date(),
+              leaseExpiresAt: null,
+              lockedBy: null,
+              leaseToken: null,
+            },
+          });
+          return null;
+        }
+
         const activeConsent = await tx.candidateConsent.findFirst({
           where: {
             organizationId: candidateJob.organization_id,
             candidate: {
+              recordStatus: 'ACTIVE',
               resumes: {
                 some: { id: candidateJob.resume_document_id },
               },
@@ -1260,7 +1304,7 @@ export function createResumeRepository(
             UPDATE "processing_jobs"
             SET status = ${nextStatus}::"ProcessingJobStatus",
                 last_error_code = ${errorMessage.slice(0, 500)},
-                finished_at = NOW(),
+                finished_at = CASE WHEN ${willFail} THEN NOW() ELSE NULL END,
                 lease_expires_at = NULL,
                 locked_by = NULL,
                 lease_token = NULL,
@@ -1281,7 +1325,7 @@ export function createResumeRepository(
             data: {
               status: nextStatus,
               lastErrorCode: errorMessage.slice(0, 500),
-              finishedAt: new Date(),
+              finishedAt: willFail ? new Date() : null,
             },
           });
           updatedCount = res.count;

@@ -117,6 +117,7 @@ export interface WorkerJobProcessorOptions {
   workerId?: string;
   leaseDurationSeconds?: number;
   heartbeatIntervalMs?: number;
+  workerTimeoutMs?: number;
   workerFactory?: (script: string, options: WorkerOptions) => Worker;
   assessmentProvider?: AssessmentProvider;
 }
@@ -127,6 +128,7 @@ export class WorkerJobProcessor {
   public readonly workerId: string;
   public readonly leaseDurationSeconds: number;
   public readonly heartbeatIntervalMs: number;
+  public readonly workerTimeoutMs: number;
   private readonly workerFactory: (script: string, options: WorkerOptions) => Worker;
   public readonly assessmentProvider: AssessmentProvider;
 
@@ -140,6 +142,7 @@ export class WorkerJobProcessor {
     this.workerId = options.workerId ?? `worker-${randomUUID()}`;
     this.leaseDurationSeconds = options.leaseDurationSeconds ?? 300; // 5 minutes default
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 60000; // 60 seconds default
+    this.workerTimeoutMs = options.workerTimeoutMs ?? 120_000; // 2 minutes outer thread watchdog
     this.workerFactory = options.workerFactory ?? ((script, opts) => new Worker(script, opts));
     this.assessmentProvider =
       options.assessmentProvider ??
@@ -174,15 +177,23 @@ export class WorkerJobProcessor {
   private async parseInWorkerThread(
     buffer: Buffer,
     fileType: ResumeFileType,
+    options?: { enableOcr?: boolean },
   ): Promise<ParserResult> {
+    const enableOcr = Boolean(options?.enableOcr);
     return new Promise((resolve, reject) => {
       const workerScript = `
         const { parentPort } = require('node:worker_threads');
-        parentPort.on('message', async ({ bufferData, fileType }) => {
+        parentPort.on('message', async ({ bufferData, fileType, enableOcr }) => {
           try {
-            const { createResumeParsingService } = await import('@talentlens/document-processing');
-            const parser = createResumeParsingService();
-            const result = await parser.parse(Buffer.from(bufferData), fileType);
+            const docProc = await import('@talentlens/document-processing');
+            let result;
+            if (enableOcr && fileType === 'PDF') {
+              const extractor = new docProc.PdfTextExtractor(new docProc.TesseractOcrProvider());
+              result = await extractor.parse(Buffer.from(bufferData));
+            } else {
+              const parser = docProc.createResumeParsingService();
+              result = await parser.parse(Buffer.from(bufferData), fileType);
+            }
             parentPort.postMessage({ ok: true, result });
           } catch (err) {
             parentPort.postMessage({
@@ -206,227 +217,534 @@ export class WorkerJobProcessor {
         return;
       }
 
+      let settled = false;
+      let watchdogTimer: NodeJS.Timeout | null = null;
+      const finish = (cb: () => void) => {
+        if (settled) return;
+        settled = true;
+        if (watchdogTimer) {
+          clearTimeout(watchdogTimer);
+          watchdogTimer = null;
+        }
+        cb();
+      };
+
+      if (this.workerTimeoutMs > 0) {
+        watchdogTimer = setTimeout(() => {
+          finish(() => {
+            worker.terminate().catch(() => {});
+            reject(
+              new DocumentProcessingTimeoutError(
+                `Document parsing worker thread exceeded ${this.workerTimeoutMs}ms watchdog timeout`,
+              ),
+            );
+          });
+        }, this.workerTimeoutMs);
+      }
+
       worker.once(
         'message',
         (msg: { ok: boolean; result?: ParserResult; errorName?: string; error?: string }) => {
-          worker.terminate().catch(() => {});
-          if (msg.ok && msg.result) {
-            resolve(msg.result);
-          } else {
-            reject(
-              reconstructWorkerError(msg.errorName, msg.error ?? 'Unknown worker thread error'),
-            );
-          }
+          finish(() => {
+            worker.terminate().catch(() => {});
+            if (msg.ok && msg.result) {
+              resolve(msg.result);
+            } else {
+              reject(
+                reconstructWorkerError(msg.errorName, msg.error ?? 'Unknown worker thread error'),
+              );
+            }
+          });
         },
       );
 
       worker.once('error', (err) => {
-        worker.terminate().catch(() => {});
-        reject(err);
+        finish(() => {
+          worker.terminate().catch(() => {});
+          reject(err);
+        });
       });
 
       worker.once('exit', (code) => {
         if (code !== 0) {
-          reject(new Error(`Worker thread stopped with exit code ${code}`));
+          finish(() => {
+            reject(new Error(`Worker thread stopped with exit code ${code}`));
+          });
         }
       });
 
-      worker.postMessage({ bufferData: buffer, fileType });
+      worker.postMessage({ bufferData: buffer, fileType, enableOcr });
     });
   }
 
   public async parseDocument(buffer: Buffer, fileType: ResumeFileType): Promise<ParserResult> {
     // Pure worker-thread execution: NO synchronous main-thread fallback in production
-    return this.parseInWorkerThread(buffer, fileType);
+    return this.parseInWorkerThread(buffer, fileType, { enableOcr: false });
+  }
+
+  public async parseOcrDocument(buffer: Buffer): Promise<ParserResult> {
+    // Pure worker-thread execution for OCR: keeps Tesseract/PDF parsing off the main event loop
+    return this.parseInWorkerThread(buffer, 'PDF', { enableOcr: true });
+  }
+
+  /**
+   * Transitions a closed ProcessingBatch (is_open = false) to COMPLETED, COMPLETED_WITH_ERRORS,
+   * or FAILED once zero pending jobs remain in the batch.
+   */
+  private async reconcileBatchStatusIfClosed(
+    tx: Prisma.TransactionClient,
+    batchId: string | null | undefined,
+    organizationId: string,
+  ): Promise<void> {
+    if (
+      !batchId ||
+      typeof tx.processingJob?.count !== 'function' ||
+      typeof tx.processingBatch?.updateMany !== 'function'
+    ) {
+      return;
+    }
+
+    // Acquire processing_batches row lock BEFORE checking pending job counts
+    // so concurrent workers completing the final two jobs of a closed batch cannot
+    // observe each other's uncommitted PROCESSING state and miss the rollup.
+    const batchRows =
+      typeof (tx as unknown as { $queryRaw?: unknown }).$queryRaw === 'function'
+        ? await tx.$queryRaw<Array<{ is_open: boolean }>>(Prisma.sql`
+            SELECT is_open
+            FROM "processing_batches"
+            WHERE id = ${batchId}::uuid
+              AND organization_id = ${organizationId}::uuid
+            FOR UPDATE
+          `)
+        : typeof tx.processingBatch?.findUnique === 'function'
+          ? await tx.processingBatch
+              .findUnique({
+                where: { id: batchId },
+                select: { isOpen: true },
+              })
+              .then((b) => (b ? [{ is_open: b.isOpen }] : []))
+          : [];
+
+    if (batchRows[0]?.is_open !== false) {
+      return;
+    }
+
+    const pendingInBatch = await tx.processingJob.count({
+      where: {
+        batchId,
+        organizationId,
+        status: {
+          in: ['QUEUED', 'PROCESSING', 'RETRYABLE_FAILURE', 'HELD_FOR_AUTHORIZATION'],
+        },
+      },
+    });
+    if (pendingInBatch > 0) {
+      return;
+    }
+
+    const [failedCount, succeededCount] = await Promise.all([
+      tx.processingJob.count({
+        where: {
+          batchId,
+          organizationId,
+          status: { in: ['FAILED', 'CANCELLED'] },
+        },
+      }),
+      tx.processingJob.count({
+        where: {
+          batchId,
+          organizationId,
+          status: 'SUCCEEDED',
+        },
+      }),
+    ]);
+
+    const finalStatus =
+      failedCount === 0 ? 'COMPLETED' : succeededCount === 0 ? 'FAILED' : 'COMPLETED_WITH_ERRORS';
+
+    await tx.processingBatch.updateMany({
+      where: {
+        id: batchId,
+        organizationId,
+        status: { notIn: ['COMPLETED', 'COMPLETED_WITH_ERRORS', 'FAILED'] },
+      },
+      data: { status: finalStatus },
+    });
+  }
+
+  /**
+   * Idempotently enqueues a downstream chained job using ON CONFLICT DO NOTHING
+   * (createMany skipDuplicates) in PostgreSQL so duplicate inserts never abort
+   * the enclosing transaction (25P02) or roll back the completed parent job.
+   */
+  private async enqueueChainedJobIdempotently(
+    tx: Prisma.TransactionClient,
+    params: {
+      batchId: string;
+      organizationId: string;
+      resumeDocumentId: string;
+      jobType: 'EXTRACT_PROFILE' | 'DETECT_DUPLICATE' | 'ASSESS_CANDIDATE';
+    },
+  ): Promise<void> {
+    if (typeof tx.processingJob?.createMany === 'function') {
+      await tx.processingJob.createMany({
+        data: [
+          {
+            batchId: params.batchId,
+            organizationId: params.organizationId,
+            resumeDocumentId: params.resumeDocumentId,
+            jobType: params.jobType,
+            status: 'QUEUED',
+            attempts: 0,
+          },
+        ],
+        skipDuplicates: true,
+      });
+      return;
+    }
+
+    if (typeof tx.processingJob?.findFirst === 'function') {
+      const existing = await tx.processingJob.findFirst({
+        where: {
+          batchId: params.batchId,
+          organizationId: params.organizationId,
+          resumeDocumentId: params.resumeDocumentId,
+          jobType: params.jobType,
+        },
+        select: { id: true },
+      });
+      if (existing) {
+        return;
+      }
+    }
+
+    try {
+      await tx.processingJob.create({
+        data: {
+          batchId: params.batchId,
+          organizationId: params.organizationId,
+          resumeDocumentId: params.resumeDocumentId,
+          jobType: params.jobType,
+          status: 'QUEUED',
+          attempts: 0,
+        },
+      });
+    } catch (err: unknown) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        return;
+      }
+      throw err;
+    }
   }
 
   public async processNextJob(): Promise<boolean> {
     const leaseMinutes = Math.max(1, Math.round(this.leaseDurationSeconds / 60));
 
-    // 1. Phase 1 — Short Transaction: Atomically claim eligible job and establish lease
-    const claimed = await this.database.$transaction(async (tx) => {
-      const jobs = await tx.$queryRaw<
-        Array<{
+    // 1. Phase 1 — Short Transaction(s): Atomically claim next eligible job.
+    // If the oldest job must be transitioned to HELD_FOR_AUTHORIZATION or immediately
+    // failed (exhausted/missing-resume/deleted-candidate), loop up to maxSkipTransitions
+    // so held jobs never cause head-of-line blocking for eligible consented jobs behind them.
+    const maxSkipTransitions = 25;
+    const skippedJobIds = new Set<string>();
+    let claimed: {
+      id: string;
+      batchId: string;
+      organizationId: string;
+      resumeDocumentId: string | null;
+      jobType: string;
+      attempts: number;
+      leaseToken: string;
+      batch: { requisitionId: string } | null;
+      resumeDocument: {
+        id: string;
+        candidateId: string;
+        objectKey: string;
+        fileType: string;
+        organizationId: string;
+      };
+      activeConsent: {
+        id: string;
+        candidateId: string;
+        confirmationName: string | null;
+        noticeTextHash: string | null;
+        candidate: {
           id: string;
-          job_type: string;
-          status: string;
-          attempts: number;
-          resume_document_id: string | null;
-          organization_id: string;
-          requisition_id: string;
-        }>
-      >(
-        Prisma.sql`
-          SELECT pj.id, pj.job_type, pj.status, pj.attempts, pj.resume_document_id, pj.organization_id, pb.requisition_id
-          FROM "processing_jobs" pj
-          JOIN "processing_batches" pb ON pb.id = pj.batch_id
-          WHERE (
-            (pj.status = 'QUEUED')
-            OR (
-              pj.status = 'RETRYABLE_FAILURE'
-              AND pj.attempts < 3
-              AND (
-                (pj.attempts = 1 AND pj.updated_at + INTERVAL '30 seconds' <= clock_timestamp())
-                OR
-                (pj.attempts = 2 AND pj.updated_at + INTERVAL '120 seconds' <= clock_timestamp())
+          recordStatus?: string;
+          candidateCode: string;
+          profiles: Array<{ location: string | null }>;
+        };
+      };
+    } | null = null;
+
+    for (let attempt = 0; attempt < maxSkipTransitions; attempt++) {
+      const stepResult = await this.database.$transaction(async (tx) => {
+        const jobs = await tx.$queryRaw<
+          Array<{
+            id: string;
+            batch_id?: string | null;
+            job_type: string;
+            status: string;
+            attempts: number;
+            resume_document_id: string | null;
+            organization_id: string;
+            requisition_id: string;
+            candidate_record_status?: string | null;
+          }>
+        >(
+          Prisma.sql`
+            SELECT pj.id, pj.batch_id, pj.job_type, pj.status, pj.attempts, pj.resume_document_id, pj.organization_id, pb.requisition_id, c.record_status AS candidate_record_status
+            FROM "processing_jobs" pj
+            JOIN "processing_batches" pb ON pb.id = pj.batch_id
+            LEFT JOIN "resume_documents" rd ON rd.id = pj.resume_document_id AND rd.organization_id = pj.organization_id
+            LEFT JOIN "candidates" c ON c.id = rd.candidate_id AND c.organization_id = pj.organization_id
+            WHERE (
+              (pj.status = 'QUEUED')
+              OR (
+                pj.status = 'RETRYABLE_FAILURE'
+                AND pj.attempts < 3
+                AND (
+                  (pj.attempts = 1 AND pj.updated_at + INTERVAL '30 seconds' <= clock_timestamp())
+                  OR
+                  (pj.attempts = 2 AND pj.updated_at + INTERVAL '120 seconds' <= clock_timestamp())
+                )
+              )
+              OR (
+                pj.status = 'PROCESSING'
+                AND pj.lease_expires_at IS NOT NULL
+                AND pj.lease_expires_at <= clock_timestamp()
               )
             )
-            OR (
-              pj.status = 'PROCESSING'
-              AND pj.lease_expires_at IS NOT NULL
-              AND pj.lease_expires_at <= clock_timestamp()
-            )
-          )
-          ORDER BY pj.created_at ASC
-          LIMIT 1
-          FOR UPDATE SKIP LOCKED
-        `,
-      );
+            ORDER BY pj.created_at ASC
+            LIMIT 1
+            FOR UPDATE OF pj SKIP LOCKED
+          `,
+        );
 
-      if (!jobs || jobs.length === 0 || !jobs[0]) {
-        return null;
-      }
+        if (!jobs || jobs.length === 0 || !jobs[0]) {
+          return { kind: 'empty' as const };
+        }
 
-      const candidateJob = jobs[0];
+        const candidateJob = jobs[0];
 
-      // A. Exhausted stale job recovery check
-      if (candidateJob.status === 'PROCESSING' && candidateJob.attempts >= 3) {
-        await tx.processingJob.update({
-          where: { id: candidateJob.id },
-          data: {
-            status: 'FAILED',
-            lastErrorCode: 'STALE_LEASE_EXPIRED_MAX_ATTEMPTS_EXHAUSTED',
-            finishedAt: new Date(),
-            leaseExpiresAt: null,
-            lockedBy: null,
-            leaseToken: null,
+        // A. Exhausted stale job recovery check
+        if (candidateJob.status === 'PROCESSING' && candidateJob.attempts >= 3) {
+          await tx.processingJob.update({
+            where: { id: candidateJob.id },
+            data: {
+              status: 'FAILED',
+              lastErrorCode: 'STALE_LEASE_EXPIRED_MAX_ATTEMPTS_EXHAUSTED',
+              finishedAt: new Date(),
+              leaseExpiresAt: null,
+              lockedBy: null,
+              leaseToken: null,
+            },
+          });
+
+          if (
+            (!candidateJob.job_type ||
+              candidateJob.job_type === 'EXTRACT_TEXT' ||
+              candidateJob.job_type === 'OCR') &&
+            candidateJob.resume_document_id
+          ) {
+            await tx.resumeDocument.update({
+              where: { id: candidateJob.resume_document_id },
+              data: { parseStatus: 'FAILED' },
+            });
+          }
+          await this.reconcileBatchStatusIfClosed(
+            tx,
+            candidateJob.batch_id,
+            candidateJob.organization_id,
+          );
+          return { kind: 'skipped' as const, jobId: candidateJob.id };
+        }
+
+        // B. Missing resume document guard
+        if (!candidateJob.resume_document_id) {
+          await tx.processingJob.update({
+            where: { id: candidateJob.id },
+            data: {
+              status: 'FAILED',
+              lastErrorCode: 'MISSING_RESUME_DOCUMENT',
+              finishedAt: new Date(),
+              leaseExpiresAt: null,
+              lockedBy: null,
+              leaseToken: null,
+            },
+          });
+          await this.reconcileBatchStatusIfClosed(
+            tx,
+            candidateJob.batch_id,
+            candidateJob.organization_id,
+          );
+          return { kind: 'skipped' as const, jobId: candidateJob.id };
+        }
+
+        // B2. Active candidate lifecycle guard (DELETION_PENDING / DELETED must never be claimed)
+        if (
+          candidateJob.candidate_record_status !== undefined &&
+          candidateJob.candidate_record_status !== 'ACTIVE'
+        ) {
+          await tx.processingJob.update({
+            where: { id: candidateJob.id },
+            data: {
+              status: 'FAILED',
+              lastErrorCode: candidateJob.candidate_record_status
+                ? 'CANDIDATE_DELETION_PENDING'
+                : 'CANDIDATE_NOT_FOUND',
+              finishedAt: new Date(),
+              leaseExpiresAt: null,
+              lockedBy: null,
+              leaseToken: null,
+            },
+          });
+          await this.reconcileBatchStatusIfClosed(
+            tx,
+            candidateJob.batch_id,
+            candidateJob.organization_id,
+          );
+          return { kind: 'skipped' as const, jobId: candidateJob.id };
+        }
+
+        // C. Active processing authorization / consent gate (strictly requires ACTIVE candidate)
+        const activeConsent = await tx.candidateConsent.findFirst({
+          where: {
+            organizationId: candidateJob.organization_id,
+            candidate: {
+              recordStatus: 'ACTIVE',
+              resumes: {
+                some: { id: candidateJob.resume_document_id },
+              },
+            },
+            purpose: 'HIRING_USE',
+            status: 'ACTIVE',
+            withdrawnAt: null,
+            policyVersion: { not: '' },
+            captureMethod: { in: ['RECRUITER_RECORDED', 'CANDIDATE_PORTAL', 'IMPORTED'] },
+            requisitionId: candidateJob.requisition_id,
+          },
+          select: {
+            id: true,
+            candidateId: true,
+            confirmationName: true,
+            noticeTextHash: true,
+            candidate: {
+              select: {
+                id: true,
+                recordStatus: true,
+                candidateCode: true,
+                profiles: {
+                  orderBy: { profileVersion: 'desc' },
+                  take: 1,
+                  select: { location: true },
+                },
+              },
+            },
           },
         });
 
         if (
-          (!candidateJob.job_type ||
-            candidateJob.job_type === 'EXTRACT_TEXT' ||
-            candidateJob.job_type === 'OCR') &&
-          candidateJob.resume_document_id
+          activeConsent?.candidate?.recordStatus &&
+          activeConsent.candidate.recordStatus !== 'ACTIVE'
         ) {
-          await tx.resumeDocument.update({
-            where: { id: candidateJob.resume_document_id },
-            data: { parseStatus: 'FAILED' },
-          });
-        }
-        return null;
-      }
-
-      // B. Missing resume document guard
-      if (!candidateJob.resume_document_id) {
-        await tx.processingJob.update({
-          where: { id: candidateJob.id },
-          data: {
-            status: 'FAILED',
-            lastErrorCode: 'MISSING_RESUME_DOCUMENT',
-            finishedAt: new Date(),
-            leaseExpiresAt: null,
-            lockedBy: null,
-            leaseToken: null,
-          },
-        });
-        return null;
-      }
-
-      // C. Active processing authorization / consent gate
-      const activeConsent = await tx.candidateConsent.findFirst({
-        where: {
-          organizationId: candidateJob.organization_id,
-          candidate: {
-            resumes: {
-              some: { id: candidateJob.resume_document_id },
+          await tx.processingJob.update({
+            where: { id: candidateJob.id },
+            data: {
+              status: 'FAILED',
+              lastErrorCode: 'CANDIDATE_DELETION_PENDING',
+              finishedAt: new Date(),
+              leaseExpiresAt: null,
+              lockedBy: null,
+              leaseToken: null,
             },
-          },
-          purpose: 'HIRING_USE',
-          status: 'ACTIVE',
-          withdrawnAt: null,
-          policyVersion: { not: '' },
-          captureMethod: { in: ['RECRUITER_RECORDED', 'CANDIDATE_PORTAL', 'IMPORTED'] },
-          requisitionId: candidateJob.requisition_id,
-        },
-        select: {
-          id: true,
-          candidateId: true,
-          confirmationName: true,
-          noticeTextHash: true,
-          candidate: {
-            select: {
-              id: true,
-              candidateCode: true,
-              profiles: {
-                orderBy: { profileVersion: 'desc' },
-                take: 1,
-                select: { location: true },
+          });
+          await this.reconcileBatchStatusIfClosed(
+            tx,
+            candidateJob.batch_id,
+            candidateJob.organization_id,
+          );
+          return { kind: 'skipped' as const, jobId: candidateJob.id };
+        }
+
+        if (!activeConsent) {
+          await tx.processingJob.update({
+            where: { id: candidateJob.id },
+            data: {
+              status: 'HELD_FOR_AUTHORIZATION',
+              leaseExpiresAt: null,
+              lockedBy: null,
+              leaseToken: null,
+            },
+          });
+          return { kind: 'skipped' as const, jobId: candidateJob.id };
+        }
+
+        // D. Grant lease with fresh token using PostgreSQL database clock
+        const leaseToken = randomUUID();
+
+        await tx.$executeRaw(Prisma.sql`
+          UPDATE "processing_jobs"
+          SET status = 'PROCESSING',
+              attempts = attempts + 1,
+              locked_by = ${this.workerId},
+              lease_token = ${leaseToken}::uuid,
+              lease_expires_at = clock_timestamp() + (${leaseMinutes} * INTERVAL '1 minute'),
+              started_at = NOW(),
+              updated_at = NOW()
+          WHERE id = ${candidateJob.id}::uuid
+        `);
+
+        const claimedRecord = await tx.processingJob.findUnique({
+          where: { id: candidateJob.id },
+          include: {
+            batch: {
+              select: { requisitionId: true },
+            },
+            resumeDocument: {
+              select: {
+                id: true,
+                candidateId: true,
+                objectKey: true,
+                fileType: true,
+                organizationId: true,
               },
             },
           },
-        },
-      });
-
-      if (!activeConsent) {
-        await tx.processingJob.update({
-          where: { id: candidateJob.id },
-          data: {
-            status: 'HELD_FOR_AUTHORIZATION',
-            leaseExpiresAt: null,
-            lockedBy: null,
-            leaseToken: null,
-          },
         });
-        return null;
-      }
 
-      // D. Grant lease with fresh token using PostgreSQL database clock
-      const leaseToken = randomUUID();
+        if (!claimedRecord || !claimedRecord.resumeDocument) {
+          return { kind: 'empty' as const };
+        }
 
-      await tx.$executeRaw(Prisma.sql`
-        UPDATE "processing_jobs"
-        SET status = 'PROCESSING',
-            attempts = attempts + 1,
-            locked_by = ${this.workerId},
-            lease_token = ${leaseToken}::uuid,
-            lease_expires_at = clock_timestamp() + (${leaseMinutes} * INTERVAL '1 minute'),
-            started_at = NOW(),
-            updated_at = NOW()
-        WHERE id = ${candidateJob.id}::uuid
-      `);
-
-      const claimedRecord = await tx.processingJob.findUnique({
-        where: { id: candidateJob.id },
-        include: {
-          batch: {
-            select: { requisitionId: true },
+        return {
+          kind: 'claimed' as const,
+          record: {
+            ...claimedRecord,
+            resumeDocument: claimedRecord.resumeDocument,
+            leaseToken,
+            activeConsent,
           },
-          resumeDocument: {
-            select: {
-              id: true,
-              candidateId: true,
-              objectKey: true,
-              fileType: true,
-              organizationId: true,
-            },
-          },
-        },
+        };
       });
 
-      if (!claimedRecord || !claimedRecord.resumeDocument) {
-        return null;
+      if (stepResult.kind === 'claimed') {
+        claimed = stepResult.record;
+        break;
       }
-
-      return {
-        ...claimedRecord,
-        leaseToken,
-        activeConsent,
-      };
-    });
+      if (stepResult.kind === 'empty') {
+        break;
+      }
+      // Guard against mock tests that return the same job ID repeatedly
+      if (skippedJobIds.has(stepResult.jobId)) {
+        break;
+      }
+      skippedJobIds.add(stepResult.jobId);
+    }
 
     if (!claimed || !claimed.resumeDocument) {
-      return false;
+      // If we hit maxSkipTransitions on distinct held/invalid jobs without seeing an empty queue,
+      // return true so the worker loop immediately scans for eligible jobs behind them.
+      return skippedJobIds.size >= maxSkipTransitions;
     }
 
     const resumeDoc = claimed.resumeDocument;
@@ -517,7 +835,7 @@ export class WorkerJobProcessor {
           UPDATE "processing_jobs"
           SET status = ${nextStatus}::"ProcessingJobStatus",
               last_error_code = ${errorCode},
-              finished_at = NOW(),
+              finished_at = CASE WHEN ${willFail} THEN NOW() ELSE NULL END,
               lease_expires_at = NULL,
               locked_by = NULL,
               lease_token = NULL,
@@ -539,6 +857,10 @@ export class WorkerJobProcessor {
             where: { id: resumeDoc.id },
             data: { parseStatus: 'FAILED' },
           });
+        }
+
+        if (updated > 0 && willFail) {
+          await this.reconcileBatchStatusIfClosed(tx, claimed.batchId, resumeDoc.organizationId);
         }
       });
 
@@ -595,6 +917,7 @@ export class WorkerJobProcessor {
           UPDATE "processing_jobs"
           SET status = 'FAILED',
               last_error_code = 'CANDIDATE_NOT_FOUND',
+              finished_at = NOW(),
               lease_expires_at = NULL,
               locked_by = NULL,
               lease_token = NULL,
@@ -647,6 +970,7 @@ export class WorkerJobProcessor {
         UPDATE "processing_jobs"
         SET status = 'FAILED',
             last_error_code = ${errorCode},
+            finished_at = NOW(),
             lease_expires_at = NULL,
             locked_by = NULL,
             lease_token = NULL,
@@ -662,12 +986,110 @@ export class WorkerJobProcessor {
     return true;
   }
 
+  /**
+   * Pre-execution candidate deletion guard.
+   * Verifies candidate.recordStatus === 'ACTIVE' immediately before expensive or
+   * external operations (storage downloads, OCR, external AI provider calls).
+   * If non-ACTIVE, fences the job as FAILED (CANDIDATE_DELETION_PENDING) and returns false.
+   */
+  private async ensureCandidateActiveBeforeWork(
+    claimedId: string,
+    leaseToken: string,
+    target: {
+      candidateId?: string | undefined;
+      resumeDocId?: string | undefined;
+      batchId?: string | null | undefined;
+      organizationId: string;
+    },
+  ): Promise<boolean> {
+    let recordStatus: string | undefined;
+    let checked = false;
+
+    if (typeof (this.database as unknown as { $queryRaw?: unknown }).$queryRaw === 'function') {
+      const rows = target.candidateId
+        ? await this.database.$queryRaw<Array<{ record_status: string }>>(Prisma.sql`
+            SELECT record_status
+            FROM "candidates"
+            WHERE id = ${target.candidateId}::uuid
+              AND organization_id = ${target.organizationId}::uuid
+            LIMIT 1
+          `)
+        : await this.database.$queryRaw<Array<{ record_status: string }>>(Prisma.sql`
+            SELECT c.record_status
+            FROM "candidates" c
+            JOIN "resume_documents" rd ON rd.candidate_id = c.id
+            WHERE rd.id = ${target.resumeDocId}::uuid
+              AND c.organization_id = ${target.organizationId}::uuid
+            LIMIT 1
+          `);
+      checked = true;
+      recordStatus = rows[0]?.record_status;
+    } else if (typeof this.database.candidate?.findFirst === 'function') {
+      const whereClause: Prisma.CandidateWhereInput | null = target.candidateId
+        ? { id: target.candidateId, organizationId: target.organizationId }
+        : target.resumeDocId
+          ? {
+              organizationId: target.organizationId,
+              resumes: { some: { id: target.resumeDocId } },
+            }
+          : null;
+      if (whereClause) {
+        const rec = await this.database.candidate.findFirst({
+          where: whereClause,
+          select: { id: true, recordStatus: true },
+        });
+        if (rec !== undefined) {
+          checked = true;
+          recordStatus = rec?.recordStatus;
+        }
+      }
+    }
+
+    if (!checked) {
+      return true;
+    }
+
+    if (recordStatus !== 'ACTIVE') {
+      const errorCode = recordStatus ? 'CANDIDATE_DELETION_PENDING' : 'CANDIDATE_NOT_FOUND';
+      await this.database.$transaction(async (tx) => {
+        const updatedRows = await tx.$executeRaw(Prisma.sql`
+          UPDATE "processing_jobs"
+          SET status = 'FAILED',
+              last_error_code = ${errorCode},
+              finished_at = NOW(),
+              lease_expires_at = NULL,
+              locked_by = NULL,
+              lease_token = NULL,
+              updated_at = NOW()
+          WHERE id = ${claimedId}::uuid
+            AND status = 'PROCESSING'
+            AND locked_by = ${this.workerId}
+            AND lease_token = ${leaseToken}::uuid
+        `);
+        if (updatedRows > 0 && target.batchId) {
+          await this.reconcileBatchStatusIfClosed(tx, target.batchId, target.organizationId);
+        }
+      });
+      return false;
+    }
+
+    return true;
+  }
+
   private async handleExtractText(
     claimed: { id: string; batchId?: string | null; batch: { requisitionId: string } | null },
     resumeDoc: { id: string; objectKey: string; fileType: string; organizationId: string },
     leaseToken: string,
     isLeaseLost: () => boolean,
   ): Promise<void> {
+    if (
+      !(await this.ensureCandidateActiveBeforeWork(claimed.id, leaseToken, {
+        resumeDocId: resumeDoc.id,
+        organizationId: resumeDoc.organizationId,
+      }))
+    ) {
+      return;
+    }
     const fileBuffer = await this.storage.read(resumeDoc.objectKey);
     const result = await this.parseDocument(fileBuffer, resumeDoc.fileType as ResumeFileType);
 
@@ -783,17 +1205,15 @@ export class WorkerJobProcessor {
       });
 
       if (result.qualityStatus === 'COMPLETE' && claimed.batchId) {
-        await tx.processingJob.create({
-          data: {
-            batchId: claimed.batchId,
-            organizationId: resumeDoc.organizationId,
-            resumeDocumentId: resumeDoc.id,
-            jobType: 'EXTRACT_PROFILE',
-            status: 'QUEUED',
-            attempts: 0,
-          },
+        await this.enqueueChainedJobIdempotently(tx, {
+          batchId: claimed.batchId,
+          organizationId: resumeDoc.organizationId,
+          resumeDocumentId: resumeDoc.id,
+          jobType: 'EXTRACT_PROFILE',
         });
       }
+
+      await this.reconcileBatchStatusIfClosed(tx, claimed.batchId, resumeDoc.organizationId);
     });
   }
 
@@ -930,17 +1350,15 @@ export class WorkerJobProcessor {
       }
 
       if (claimed.batchId) {
-        await tx.processingJob.create({
-          data: {
-            batchId: claimed.batchId,
-            organizationId: resumeDoc.organizationId,
-            resumeDocumentId: resumeDoc.id,
-            jobType: 'DETECT_DUPLICATE',
-            status: 'QUEUED',
-            attempts: 0,
-          },
+        await this.enqueueChainedJobIdempotently(tx, {
+          batchId: claimed.batchId,
+          organizationId: resumeDoc.organizationId,
+          resumeDocumentId: resumeDoc.id,
+          jobType: 'DETECT_DUPLICATE',
         });
       }
+
+      await this.reconcileBatchStatusIfClosed(tx, claimed.batchId, resumeDoc.organizationId);
     });
   }
 
@@ -1077,18 +1495,16 @@ export class WorkerJobProcessor {
           : null;
 
         if (approvedScorecard && claimed.batchId) {
-          await tx.processingJob.create({
-            data: {
-              batchId: claimed.batchId,
-              organizationId: resumeDoc.organizationId,
-              resumeDocumentId: resumeDoc.id,
-              jobType: 'ASSESS_CANDIDATE',
-              status: 'QUEUED',
-              attempts: 0,
-            },
+          await this.enqueueChainedJobIdempotently(tx, {
+            batchId: claimed.batchId,
+            organizationId: resumeDoc.organizationId,
+            resumeDocumentId: resumeDoc.id,
+            jobType: 'ASSESS_CANDIDATE',
           });
         }
       }
+
+      await this.reconcileBatchStatusIfClosed(tx, claimed.batchId, resumeDoc.organizationId);
     });
   }
 
@@ -1099,11 +1515,18 @@ export class WorkerJobProcessor {
     isLeaseLost: () => boolean,
   ): Promise<void> {
     const candidateId = resumeDoc.candidateId;
+    if (
+      !(await this.ensureCandidateActiveBeforeWork(claimed.id, leaseToken, {
+        candidateId,
+        resumeDocId: resumeDoc.id,
+        organizationId: resumeDoc.organizationId,
+      }))
+    ) {
+      return;
+    }
     const fileBuffer = await this.storage.read(resumeDoc.objectKey);
-    const { PdfTextExtractor, TesseractOcrProvider } =
-      await import('@talentlens/document-processing');
-    const extractor = new PdfTextExtractor(new TesseractOcrProvider());
-    const result = await extractor.parse(fileBuffer);
+    // Execute PDF/OCR extraction in an isolated worker thread with outer watchdog timeout
+    const result = await this.parseOcrDocument(fileBuffer);
 
     if (isLeaseLost()) {
       return;
@@ -1202,7 +1625,7 @@ export class WorkerJobProcessor {
           extractedText: result.extractedText,
           pageMapJson: result.pageMapJson as Prisma.InputJsonValue,
           parser: result.parser,
-          ocrUsed: true,
+          ocrUsed: Boolean(result.ocrUsed),
           qualityStatus,
         },
       });
@@ -1220,23 +1643,22 @@ export class WorkerJobProcessor {
       });
 
       if (qualityStatus === 'COMPLETE' && claimed.batchId) {
-        await tx.processingJob.create({
-          data: {
-            batchId: claimed.batchId,
-            organizationId: resumeDoc.organizationId,
-            resumeDocumentId: resumeDoc.id,
-            jobType: 'EXTRACT_PROFILE',
-            status: 'QUEUED',
-            attempts: 0,
-          },
+        await this.enqueueChainedJobIdempotently(tx, {
+          batchId: claimed.batchId,
+          organizationId: resumeDoc.organizationId,
+          resumeDocumentId: resumeDoc.id,
+          jobType: 'EXTRACT_PROFILE',
         });
       }
+
+      await this.reconcileBatchStatusIfClosed(tx, claimed.batchId, resumeDoc.organizationId);
     });
   }
 
   private async handleAssessCandidate(
     claimed: {
       id: string;
+      batchId?: string | null;
       batch: { requisitionId: string } | null;
       attempts: number;
       activeConsent?:
@@ -1300,10 +1722,14 @@ export class WorkerJobProcessor {
     const criteriaDefs: ScorecardCriterionDefinition[] = scorecard.criteria.map((c) => {
       let minScore: number | undefined;
       let maxScore: number | undefined;
+      let description: string | undefined;
       if (c.ruleJson && typeof c.ruleJson === 'object' && !Array.isArray(c.ruleJson)) {
         const rule = c.ruleJson as Record<string, unknown>;
         if (typeof rule['minScore'] === 'number') minScore = rule['minScore'];
         if (typeof rule['maxScore'] === 'number') maxScore = rule['maxScore'];
+        if (typeof rule['description'] === 'string' && rule['description'].trim().length > 0) {
+          description = rule['description'].trim();
+        }
       }
       return {
         id: c.id,
@@ -1312,19 +1738,31 @@ export class WorkerJobProcessor {
         category: c.category,
         requirementType: c.requirementType as 'MUST_HAVE' | 'PREFERRED',
         weight: Number(c.weight),
+        description,
         minScore,
         maxScore,
       };
     });
 
-    // Revalidate requisition-specific active HIRING_USE consent before provider execution
+    // Revalidate requisition-specific active HIRING_USE consent AND ACTIVE candidate status before provider execution
     // and load the confirmed candidate name + candidate profile identifiers from the authoritative consent scope.
+    if (
+      !(await this.ensureCandidateActiveBeforeWork(claimed.id, leaseToken, {
+        candidateId: resumeDoc.candidateId,
+        resumeDocId: resumeDoc.id,
+        organizationId: resumeDoc.organizationId,
+      }))
+    ) {
+      return;
+    }
+
     const preProviderConsent = this.database.candidateConsent?.findFirst
       ? await this.database.candidateConsent.findFirst({
           where: {
             organizationId: resumeDoc.organizationId,
             ...(resumeDoc.candidateId ? { candidateId: resumeDoc.candidateId } : {}),
             candidate: {
+              recordStatus: 'ACTIVE',
               resumes: {
                 some: { id: resumeDoc.id },
               },
@@ -1344,6 +1782,7 @@ export class WorkerJobProcessor {
             candidate: {
               select: {
                 id: true,
+                recordStatus: true,
                 candidateCode: true,
                 profiles: {
                   orderBy: { profileVersion: 'desc' },
@@ -1355,6 +1794,31 @@ export class WorkerJobProcessor {
           },
         })
       : claimed.activeConsent;
+
+    if (
+      preProviderConsent?.candidate &&
+      'recordStatus' in preProviderConsent.candidate &&
+      preProviderConsent.candidate.recordStatus &&
+      preProviderConsent.candidate.recordStatus !== 'ACTIVE'
+    ) {
+      await this.database.$transaction(async (tx) => {
+        await tx.$executeRaw(Prisma.sql`
+          UPDATE "processing_jobs"
+          SET status = 'FAILED',
+              last_error_code = 'CANDIDATE_DELETION_PENDING',
+              finished_at = NOW(),
+              lease_expires_at = NULL,
+              locked_by = NULL,
+              lease_token = NULL,
+              updated_at = NOW()
+          WHERE id = ${claimed.id}::uuid
+            AND status = 'PROCESSING'
+            AND locked_by = ${this.workerId}
+            AND lease_token = ${leaseToken}::uuid
+        `);
+      });
+      return;
+    }
 
     if (!preProviderConsent) {
       // Consent is missing, withdrawn, or not scoped to this requisition: hold job and do NOT invoke provider
@@ -1438,6 +1902,20 @@ export class WorkerJobProcessor {
       candidateAddress,
       extraIdentifiers,
     });
+
+    // Final immediate pre-AI check: candidate must still be ACTIVE and lease intact right before external provider call
+    if (isLeaseLost()) {
+      return;
+    }
+    if (
+      !(await this.ensureCandidateActiveBeforeWork(claimed.id, leaseToken, {
+        candidateId: targetCandidateId,
+        resumeDocId: resumeDoc.id,
+        organizationId: resumeDoc.organizationId,
+      }))
+    ) {
+      return;
+    }
 
     const aiOutput = await this.assessmentProvider.assess({
       jobTitle: scorecard.requisition.title,
@@ -1717,6 +2195,8 @@ export class WorkerJobProcessor {
           },
         },
       });
+
+      await this.reconcileBatchStatusIfClosed(tx, claimed.batchId, resumeDoc.organizationId);
     });
   }
 }
@@ -1852,18 +2332,27 @@ export function extractProfileFromText(text: string): {
     else noticeDays = val;
   }
 
-  // 5. Summary
+  // 5. Summary (only from explicit summary headings; never fall back to top resume contact header)
   let summary: string | null = null;
   const summaryMatch =
     /(?:Summary|Professional\s+Summary|About\s+Me|Profile)\s*[:-]?\s*([\s\S]{20,500}?)(?:\n\s*\n|[A-Z][A-Za-z\s]+:)/i.exec(
       text,
     );
   if (summaryMatch && summaryMatch[1]) {
-    summary = summaryMatch[1].trim().slice(0, 500);
-  } else {
-    const firstPara = text.split(/\n\s*\n/)[0]?.trim();
-    if (firstPara && firstPara.length >= 20) {
-      summary = firstPara.slice(0, 300);
+    const cleanedSummary = summaryMatch[1]
+      .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[redacted-email]')
+      .replace(
+        /https?:\/\/[^\s/$.?#].[^\s]*|www\.[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}[^\s]*/gi,
+        '[redacted-url]',
+      )
+      .replace(
+        /(?:\+\d{1,3}[ \t.-]?)?(?:\(?\d{3}\)?[ \t.-]?\d{3}[ \t.-]?\d{4}|\b[6-9]\d{4}[ \t-]\d{5}\b)/g,
+        '[redacted-phone]',
+      )
+      .trim()
+      .slice(0, 500);
+    if (cleanedSummary.length >= 20) {
+      summary = cleanedSummary;
     }
   }
 

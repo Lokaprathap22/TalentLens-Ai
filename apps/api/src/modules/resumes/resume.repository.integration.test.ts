@@ -148,6 +148,7 @@ async function createTestFixture(client: AnyPrismaClient): Promise<TestFixture> 
 
     await c.consentWithdrawalRequest.deleteMany({ where: { organizationId: orgId } });
     await c.candidateConsent.deleteMany({ where: { organizationId: orgId } });
+    await c.auditLog.deleteMany({ where: { organizationId: orgId } });
 
     if (candidateIds.length > 0) {
       await c.candidate.deleteMany({
@@ -155,7 +156,6 @@ async function createTestFixture(client: AnyPrismaClient): Promise<TestFixture> 
       });
     }
 
-    await c.auditLog.deleteMany({ where: { organizationId: orgId } });
     await c.requisition.deleteMany({ where: { id: reqId, organizationId: orgId } });
     await c.client.deleteMany({ where: { id: clientId, organizationId: orgId } });
     await c.user.deleteMany({ where: { id: userId, organizationId: orgId } });

@@ -35,6 +35,15 @@ function getSigV4Key(
   return hmacSha256(kService, 'aws4_request');
 }
 
+export class WorkerStorageNotFoundError extends Error {
+  public readonly status = 404;
+
+  constructor(key: string) {
+    super(`Storage object not found: ${key}`);
+    this.name = 'WorkerStorageNotFoundError';
+  }
+}
+
 export class WorkerStorageService {
   private readonly storageRoot: string;
   private readonly driver: 'local' | 's3';
@@ -85,7 +94,7 @@ export class WorkerStorageService {
     return this.storageRoot;
   }
 
-  public async read(key: string): Promise<Buffer> {
+  private validateKey(key: string): void {
     if (
       !key ||
       key.includes('\0') ||
@@ -97,6 +106,10 @@ export class WorkerStorageService {
     ) {
       throw new Error('Path traversal detected');
     }
+  }
+
+  public async read(key: string): Promise<Buffer> {
+    this.validateKey(key);
 
     if (this.driver === 's3' && this.bucket && this.accessKeyId && this.secretAccessKey) {
       return this.readFromS3(key);
@@ -114,7 +127,40 @@ export class WorkerStorageService {
     return fs.readFile(resolved);
   }
 
-  private async readFromS3(key: string): Promise<Buffer> {
+  public async delete(key: string): Promise<void> {
+    this.validateKey(key);
+
+    if (this.driver === 's3' && this.bucket && this.accessKeyId && this.secretAccessKey) {
+      await this.deleteFromS3(key);
+      return;
+    }
+
+    const resolved = path.resolve(this.storageRoot, key);
+    const rootWithSep = this.storageRoot.endsWith(path.sep)
+      ? this.storageRoot
+      : this.storageRoot + path.sep;
+
+    if (!resolved.startsWith(rootWithSep)) {
+      throw new Error('Path traversal detected');
+    }
+
+    try {
+      await fs.unlink(resolved);
+    } catch (err: unknown) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        throw new WorkerStorageNotFoundError(key);
+      }
+      throw err;
+    }
+  }
+
+  private signS3Request(
+    method: 'GET' | 'DELETE',
+    key: string,
+  ): {
+    requestUrl: string;
+    headers: Record<string, string>;
+  } {
     const endpoint = this.endpoint
       ? this.endpoint.replace(/\/+$/, '')
       : `https://s3.${this.region}.amazonaws.com`;
@@ -153,7 +199,7 @@ export class WorkerStorageService {
     const signedHeaders = sortedHeaderKeys.map((k) => k.toLowerCase()).join(';');
 
     const canonicalRequest = [
-      'GET',
+      method,
       canonicalUri,
       '',
       canonicalHeaders,
@@ -175,12 +221,36 @@ export class WorkerStorageService {
     headers['authorization'] =
       `AWS4-HMAC-SHA256 Credential=${this.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
 
-    const res = await fetch(requestUrl, { method: 'GET', headers });
+    return { requestUrl, headers };
+  }
+
+  private async readFromS3(key: string): Promise<Buffer> {
+    const { requestUrl, headers } = this.signS3Request('GET', key);
+    const res = await fetch(requestUrl, {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(30_000),
+    });
     if (!res.ok) {
       throw new Error(`S3 read failed with HTTP ${res.status}`);
     }
 
     const arrayBuf = await res.arrayBuffer();
     return Buffer.from(arrayBuf);
+  }
+
+  private async deleteFromS3(key: string): Promise<void> {
+    const { requestUrl, headers } = this.signS3Request('DELETE', key);
+    const res = await fetch(requestUrl, {
+      method: 'DELETE',
+      headers,
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (res.status === 404) {
+      throw new WorkerStorageNotFoundError(key);
+    }
+    if (!res.ok && res.status !== 204) {
+      throw new Error(`S3 delete failed with HTTP ${res.status}`);
+    }
   }
 }

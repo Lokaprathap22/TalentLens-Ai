@@ -294,9 +294,11 @@ export class S3DocumentStorageService implements DocumentStorageService {
     headers['authorization'] =
       `AWS4-HMAC-SHA256 Credential=${this.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
 
+    const timeoutMs = method === 'DELETE' || method === 'HEAD' ? 15_000 : 30_000;
     const fetchOptions: RequestInit = {
       method,
       headers,
+      signal: AbortSignal.timeout(timeoutMs),
     };
     if (body && method === 'PUT') {
       fetchOptions.body = new Uint8Array(body);
@@ -378,7 +380,9 @@ export function createDocumentStorageService(storageRoot?: string): DocumentStor
       process.env['S3_SECRET_ACCESS_KEY'] || process.env['AWS_SECRET_ACCESS_KEY'];
     const region = process.env['S3_REGION'] || process.env['AWS_REGION'] || 'ap-hyderabad-1';
     const endpoint = process.env['S3_ENDPOINT'];
-    const forcePathStyle = process.env['S3_FORCE_PATH_STYLE'] === 'true';
+    const rawForcePathStyle = process.env['S3_FORCE_PATH_STYLE']?.trim().toLowerCase();
+    const forcePathStyle =
+      rawForcePathStyle === 'true' ? true : rawForcePathStyle === 'false' ? false : undefined;
 
     if (!bucket || !accessKeyId || !secretAccessKey) {
       throw new Error(

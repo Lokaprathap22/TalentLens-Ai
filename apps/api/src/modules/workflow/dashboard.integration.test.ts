@@ -250,6 +250,20 @@ describe.skipIf(!RUN_INTEGRATION)('Dashboard PostgreSQL Integration Suite', () =
       },
     });
 
+    await db.candidateConsent.create({
+      data: {
+        organizationId: orgId,
+        candidateId: candidate.id,
+        requisitionId: reqId,
+        purpose: 'HIRING_USE',
+        status: 'ACTIVE',
+        policyVersion: '2026-11-v1',
+        noticeTextHash: `hash-dashboard-${candidate.id}`,
+        captureMethod: 'RECRUITER_RECORDED',
+        capturedAt: new Date(),
+      },
+    });
+
     return { candidate, resume, assessment, review, submission };
   }
 

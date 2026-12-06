@@ -64,6 +64,16 @@ function findExactOrFuzzyQuote(
   const quote = rawQuote.trim();
   if (quote.length < 3) return null;
 
+  // Reject quotes that consist solely of full or truncated redaction placeholders or trivial tokens
+  const withoutPlaceholders = quote
+    .replace(/\[REDACTED(?:_[A-Z_]*)?\]?/g, '')
+    .replace(/\[RED(?:A(?:C(?:T(?:E(?:D)?)?)?)?)?\b/g, '')
+    .trim();
+  const substantiveChars = withoutPlaceholders.replace(/[^A-Za-z0-9]/g, '');
+  if (substantiveChars.length < 3) {
+    return null;
+  }
+
   // 1. Exact verbatim match
   const exactIdx = sourceText.indexOf(quote);
   if (exactIdx !== -1) {
@@ -220,8 +230,11 @@ export function verifyCriterionAssessments(
             finalScore = Math.max(0, Math.min(1, (aiOutput.score - minScore) / scaleRange));
           }
         } else {
-          finalStatus = aiOutput.status === 'MATCH' ? 'MATCH' : 'PARTIAL';
-          finalScore = aiOutput.status === 'MATCH' ? 1.0 : 0.5;
+          // Never fabricate numeric scores when provider omits a numeric score
+          finalStatus = 'UNCERTAIN';
+          finalScore = null;
+          finalExplanation =
+            `${finalExplanation} [Verification Note: Provider returned no numeric score for this criterion.]`.trim();
         }
       } else {
         // AI claimed a match but provided zero verifiable evidence

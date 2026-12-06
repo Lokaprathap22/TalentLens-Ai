@@ -2,14 +2,19 @@ import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { getDatabaseClient, Prisma, type PrismaClient } from '@talentlens/database';
 import { encryptEmailPayload, getIdempotencyHmacKey } from '../email/email.crypto.js';
 import { StorageNotFoundError } from '../resumes/resume.storage.js';
-import type {
-  ConsentAcceptResult,
-  ConsentDeclineResult,
-  ConsentInvitationDto,
-  ConsentNoticeData,
-  ConsentWithdrawalConfirmResult,
-  DeletionRequestDto,
-  ProcessDeletionResult,
+import {
+  CandidateAlreadyDeletedError,
+  ConsentContextNotFoundError,
+  DeletionInProgressError,
+  DeletionStorageFailureError,
+  type CandidateDeletionConfirmResult,
+  type ConsentAcceptResult,
+  type ConsentDeclineResult,
+  type ConsentInvitationDto,
+  type ConsentNoticeData,
+  type ConsentWithdrawalConfirmResult,
+  type DeletionRequestDto,
+  type ProcessDeletionResult,
 } from './consent.types.js';
 
 export function computeContactFingerprint(email: string): string {
@@ -159,7 +164,7 @@ export interface ConsentRepository {
   confirmCandidateDeletion(
     tokenHash: string,
     storageDeleteFn: (objectKey: string) => Promise<void>,
-  ): Promise<{ status: 'COMPLETED'; candidateId: string; deletionRequestId: string } | null>;
+  ): Promise<CandidateDeletionConfirmResult | null>;
 }
 
 export function createConsentRepository(
@@ -344,9 +349,9 @@ export function createConsentRepository(
 
       if (!requisition) return null;
 
-      // 2. Candidate must belong to organization
+      // 2. Candidate must belong to organization and be ACTIVE
       const candidate = await database.candidate.findFirst({
-        where: { id: candidateId, organizationId },
+        where: { id: candidateId, organizationId, recordStatus: 'ACTIVE' },
         select: { id: true, organizationId: true, candidateCode: true },
       });
 
@@ -410,7 +415,9 @@ export function createConsentRepository(
             `,
           );
           if (!candidateRows?.[0] || candidateRows[0].record_status !== 'ACTIVE') {
-            throw new Error('CANDIDATE_NOT_ACTIVE');
+            throw new ConsentContextNotFoundError(
+              'Candidate is not active for consent invitation.',
+            );
           }
         }
 
@@ -712,6 +719,7 @@ export function createConsentRepository(
                 updated_at = NOW()
             WHERE pb.organization_id = ${invitation.organizationId}::uuid
               AND pb.requisition_id = ${invitation.requisitionId}::uuid
+              AND pb.is_open = false
               AND pb.status <> 'COMPLETED'
               AND EXISTS (
                 SELECT 1 FROM "processing_jobs" pj
@@ -751,10 +759,11 @@ export function createConsentRepository(
 
         const released = Number(reusedCompleted) + Number(releasedQueued);
 
-        // 4. Audit Log
+        // 4. Audit Log (never store candidate legal name in audit metadata so deletion cannot leave PII behind)
         await tx.auditLog.create({
           data: {
             organizationId: invitation.organizationId,
+            candidateId: invitation.candidateId,
             action: 'CONSENT_ACCEPTED_AND_RECORDED',
             resourceType: 'CandidateConsent',
             resourceId: invitation.candidateId,
@@ -762,7 +771,7 @@ export function createConsentRepository(
               invitationId: invitation.id,
               candidateId: invitation.candidateId,
               requisitionId: invitation.requisitionId,
-              confirmationName: confirmationName.trim(),
+              hasConfirmationName: Boolean(confirmationName.trim()),
               policyVersion: invitation.policyVersion,
               noticeTextHash: invitation.noticeTextHash,
               releasedJobCount: released,
@@ -825,32 +834,75 @@ export function createConsentRepository(
     },
 
     async findActiveConsentsForEmail(email, candidateCode) {
-      // Find invitations accepted for this email address
-      const invitations = await database.consentInvitation.findMany({
-        where: {
-          email: email.trim().toLowerCase(),
-          status: 'ACCEPTED',
-          ...(candidateCode ? { candidate: { candidateCode } } : {}),
-        },
-        include: {
-          organization: { select: { id: true, name: true } },
-          candidate: {
-            select: {
-              id: true,
-              consents: {
-                where: {
-                  status: 'ACTIVE',
-                  withdrawnAt: null,
-                },
-                select: {
-                  id: true,
-                  requisitionId: true,
+      const normalizedEmail = email.trim().toLowerCase();
+      const normalizedCode = candidateCode?.trim();
+      const hmacFingerprint = computeContactFingerprint(normalizedEmail);
+      const sha256Fingerprint = createHash('sha256').update(normalizedEmail, 'utf8').digest('hex');
+      const fingerprints = Array.from(new Set([hmacFingerprint, sha256Fingerprint]));
+
+      const candidateFilter = {
+        recordStatus: 'ACTIVE' as const,
+        ...(normalizedCode
+          ? { candidateCode: { equals: normalizedCode, mode: 'insensitive' as const } }
+          : {}),
+      };
+
+      // Match via both accepted consent invitations AND CandidateIdentity contactFingerprint
+      // so RECRUITER_RECORDED and IMPORTED consents are discoverable for self-service withdrawal.
+      const [invitations, identities] = await Promise.all([
+        database.consentInvitation.findMany({
+          where: {
+            email: { equals: normalizedEmail, mode: 'insensitive' },
+            status: 'ACCEPTED',
+            candidate: candidateFilter,
+          },
+          include: {
+            organization: { select: { id: true, name: true } },
+            candidate: {
+              select: {
+                id: true,
+                consents: {
+                  where: {
+                    status: 'ACTIVE',
+                    withdrawnAt: null,
+                  },
+                  select: {
+                    id: true,
+                    requisitionId: true,
+                  },
                 },
               },
             },
           },
-        },
-      });
+        }),
+        typeof database.candidateIdentity?.findMany === 'function'
+          ? database.candidateIdentity.findMany({
+              where: {
+                identityStatus: 'ACTIVE',
+                contactFingerprint: { in: fingerprints },
+                candidate: candidateFilter,
+              },
+              include: {
+                candidate: {
+                  select: {
+                    id: true,
+                    organization: { select: { id: true, name: true } },
+                    consents: {
+                      where: {
+                        status: 'ACTIVE',
+                        withdrawnAt: null,
+                      },
+                      select: {
+                        id: true,
+                        requisitionId: true,
+                      },
+                    },
+                  },
+                },
+              },
+            })
+          : Promise.resolve([]),
+      ]);
 
       const results: Array<{
         organizationId: string;
@@ -860,17 +912,39 @@ export function createConsentRepository(
         requisitionId?: string | null;
       }> = [];
 
+      const pushUnique = (entry: {
+        organizationId: string;
+        organizationName: string;
+        candidateId: string;
+        consentId: string;
+        requisitionId?: string | null;
+      }): void => {
+        if (!results.some((r) => r.consentId === entry.consentId)) {
+          results.push(entry);
+        }
+      };
+
       for (const inv of invitations) {
         for (const consent of inv.candidate.consents) {
-          if (!results.some((r) => r.consentId === consent.id)) {
-            results.push({
-              organizationId: inv.organization.id,
-              organizationName: inv.organization.name,
-              candidateId: inv.candidate.id,
-              consentId: consent.id,
-              requisitionId: consent.requisitionId,
-            });
-          }
+          pushUnique({
+            organizationId: inv.organization.id,
+            organizationName: inv.organization.name,
+            candidateId: inv.candidate.id,
+            consentId: consent.id,
+            requisitionId: consent.requisitionId,
+          });
+        }
+      }
+
+      for (const ident of identities) {
+        for (const consent of ident.candidate.consents) {
+          pushUnique({
+            organizationId: ident.candidate.organization.id,
+            organizationName: ident.candidate.organization.name,
+            candidateId: ident.candidate.id,
+            consentId: consent.id,
+            requisitionId: consent.requisitionId,
+          });
         }
       }
 
@@ -1399,6 +1473,54 @@ export function createConsentRepository(
               });
             }
           }
+
+          // 3c. Cancel pending/sending client-sharing & notification outbox messages scoped to this requisition
+          if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
+            const remainingActiveConsents =
+              typeof tx.candidateConsent?.count === 'function'
+                ? await tx.candidateConsent.count({
+                    where: {
+                      organizationId: request.organizationId,
+                      candidateId: request.candidateId,
+                      status: 'ACTIVE',
+                      withdrawnAt: null,
+                    },
+                  })
+                : 0;
+            const cancelLegacyUnscoped = remainingActiveConsents === 0;
+            await tx.$executeRaw(Prisma.sql`
+              UPDATE "email_outbox"
+              SET status = 'FAILED'::"EmailDeliveryStatus",
+                  last_error = 'Cancelled due to candidate consent withdrawal',
+                  last_error_code = 'CANDIDATE_CONSENT_WITHDRAWN',
+                  encrypted_payload = NULL,
+                  key_id = NULL,
+                  recipient_email = NULL,
+                  subject = NULL,
+                  html = NULL,
+                  text = NULL,
+                  lease_expires_at = NULL,
+                  locked_by = NULL,
+                  lease_token = NULL,
+                  next_attempt_at = NULL,
+                  updated_at = NOW()
+              WHERE organization_id = ${request.organizationId}::uuid
+                AND status IN ('PENDING', 'SENDING')
+                AND message_type IN ('client_submission', 'interview_notification', 'client_feedback', 'consent_invitation')
+                AND (
+                  payload_json->>'candidateId' = ${request.candidateId}
+                  OR payload_json->'metadata'->>'candidateId' = ${request.candidateId}
+                )
+                AND (
+                  payload_json->>'requisitionId' = ${request.consent.requisitionId}
+                  OR payload_json->'metadata'->>'requisitionId' = ${request.consent.requisitionId}
+                  OR (
+                    ${cancelLegacyUnscoped}::boolean = true
+                    AND COALESCE(payload_json->>'requisitionId', payload_json->'metadata'->>'requisitionId') IS NULL
+                  )
+                )
+            `);
+          }
         }
 
         // 4. Audit Log
@@ -1601,12 +1723,28 @@ export function createConsentRepository(
       }
 
       // Step 2: Execute durable processDeletion (cascades database deletions & object storage)
-      await this.processDeletion(
-        deletionResult.organizationId,
-        deletionResult.deletionRequestId,
-        storageDeleteFn,
-        null,
-      );
+      // If object storage returns a transient error, the candidate is already locked in
+      // DELETION_PENDING with jobs cancelled, emails erased, and DeletionRequest marked
+      // PARTIALLY_BLOCKED so the background reconciliation worker retries erasure automatically.
+      try {
+        await this.processDeletion(
+          deletionResult.organizationId,
+          deletionResult.deletionRequestId,
+          storageDeleteFn,
+          null,
+        );
+      } catch (err: unknown) {
+        if (err instanceof DeletionStorageFailureError) {
+          return {
+            status: 'PENDING_RETRY',
+            candidateId: deletionResult.candidateId,
+            deletionRequestId: deletionResult.deletionRequestId,
+            message:
+              'Your deletion request has been confirmed and all processing has been halted. Final file erasure is temporarily delayed and will complete automatically.',
+          };
+        }
+        throw err;
+      }
 
       return {
         status: 'COMPLETED',
@@ -1670,16 +1808,22 @@ export function createConsentRepository(
         }
 
         if (!candidateStatus) {
-          throw new Error('CANDIDATE_NOT_FOUND');
+          throw new ConsentContextNotFoundError('Candidate not found in organization');
         }
 
-        // If candidate was already deleted, ensure outbox erasure is idempotently complete and return existing completed request
+        const now = new Date();
+
+        // If candidate was already deleted, ensure outbox erasure is idempotently complete and return existing completed request.
+        // Never regress a DELETED candidate back to DELETION_PENDING.
         if (candidateStatus === 'DELETED') {
-          await eraseCandidateEmailOutbox(tx, organizationId, candidateId, new Date());
-          const existing = await tx.deletionRequest.findFirst({
-            where: { organizationId, candidateId, status: 'COMPLETED' },
-            orderBy: { requestedAt: 'desc' },
-          });
+          await eraseCandidateEmailOutbox(tx, organizationId, candidateId, now);
+          const existing =
+            typeof tx.deletionRequest?.findFirst === 'function'
+              ? await tx.deletionRequest.findFirst({
+                  where: { organizationId, candidateId, status: 'COMPLETED' },
+                  orderBy: { requestedAt: 'desc' },
+                })
+              : null;
           if (existing) {
             return {
               id: existing.id,
@@ -1691,9 +1835,53 @@ export function createConsentRepository(
               resultSummary: existing.resultSummary,
             };
           }
+          throw new CandidateAlreadyDeletedError();
         }
 
-        const now = new Date();
+        // If candidate is already DELETION_PENDING, idempotently enforce job/outbox cancellation
+        // and return the existing non-terminal deletion request instead of creating duplicates.
+        if (candidateStatus === 'DELETION_PENDING') {
+          await tx.processingJob.updateMany({
+            where: {
+              organizationId,
+              resumeDocument: { candidateId },
+              status: {
+                in: ['QUEUED', 'PROCESSING', 'RETRYABLE_FAILURE', 'HELD_FOR_AUTHORIZATION'],
+              },
+            },
+            data: {
+              status: 'FAILED',
+              lastErrorCode: 'CANDIDATE_DELETION_PENDING',
+              leaseExpiresAt: null,
+              lockedBy: null,
+              leaseToken: null,
+              updatedAt: now,
+            },
+          });
+          await eraseCandidateEmailOutbox(tx, organizationId, candidateId, now);
+
+          if (typeof tx.deletionRequest?.findFirst === 'function') {
+            const existingPending = await tx.deletionRequest.findFirst({
+              where: {
+                organizationId,
+                candidateId,
+                status: { in: ['REQUESTED', 'PROCESSING', 'PARTIALLY_BLOCKED'] },
+              },
+              orderBy: { requestedAt: 'desc' },
+            });
+            if (existingPending) {
+              return {
+                id: existingPending.id,
+                candidateId: existingPending.candidateId,
+                organizationId: existingPending.organizationId,
+                status: existingPending.status,
+                requestedAt: existingPending.requestedAt.toISOString(),
+                processedAt: existingPending.processedAt?.toISOString() ?? null,
+                resultSummary: existingPending.resultSummary,
+              };
+            }
+          }
+        }
 
         // Cancel any pending candidate self-deletion verification links for this candidate
         if (
@@ -1804,7 +1992,7 @@ export function createConsentRepository(
       });
 
       if (!deletionReq) {
-        throw new Error('DELETION_REQUEST_NOT_FOUND');
+        throw new ConsentContextNotFoundError('Deletion request not found');
       }
 
       if (deletionReq.status === 'COMPLETED') {
@@ -1829,11 +2017,73 @@ export function createConsentRepository(
         };
       }
 
-      // Durable state machine transition: REQUESTED -> PROCESSING
-      await database.deletionRequest.update({
-        where: { id: deletionReq.id },
-        data: { status: 'PROCESSING' },
-      });
+      // Atomic durable state machine claim: REQUESTED | PARTIALLY_BLOCKED | stale PROCESSING -> PROCESSING
+      const claimNow = new Date();
+      const staleThreshold = new Date(claimNow.getTime() - 5 * 60 * 1000);
+      if (typeof (database as { $executeRaw?: unknown }).$executeRaw === 'function') {
+        const claimed = await database.$executeRaw(Prisma.sql`
+          UPDATE "deletion_requests"
+          SET status = 'PROCESSING',
+              processed_at = clock_timestamp()
+          WHERE id = ${deletionReq.id}::uuid
+            AND organization_id = ${organizationId}::uuid
+            AND (
+              status IN ('REQUESTED', 'PARTIALLY_BLOCKED')
+              OR (
+                status = 'PROCESSING'
+                AND (processed_at IS NULL OR processed_at <= clock_timestamp() - INTERVAL '5 minutes')
+              )
+            )
+        `);
+        if (claimed === 0) {
+          const refreshed = await database.deletionRequest.findFirst({
+            where: { id: requestId, organizationId },
+          });
+          if (refreshed?.status === 'COMPLETED') {
+            return {
+              deletionRequestId: refreshed.id,
+              candidateId: refreshed.candidateId,
+              status: 'COMPLETED',
+              deletedResumeCount: 0,
+              anonymizedRecords: [
+                'CandidateProfile',
+                'CandidateSkill',
+                'ResumeDocument',
+                'DocumentExtraction',
+                'CandidateAssessment',
+                'CandidateSubmission',
+                'InterviewProposal',
+                'ClientDecision',
+                'PipelineEvent',
+                'CandidateIdentity',
+              ],
+              processedAt: refreshed.processedAt?.toISOString() ?? claimNow.toISOString(),
+            };
+          }
+          throw new DeletionInProgressError();
+        }
+      } else if (typeof database.deletionRequest?.updateMany === 'function') {
+        const claimed = await database.deletionRequest.updateMany({
+          where: {
+            id: deletionReq.id,
+            organizationId,
+            OR: [
+              { status: { in: ['REQUESTED', 'PARTIALLY_BLOCKED'] } },
+              { status: 'PROCESSING', processedAt: null },
+              { status: 'PROCESSING', processedAt: { lte: staleThreshold } },
+            ],
+          },
+          data: { status: 'PROCESSING', processedAt: claimNow },
+        });
+        if (claimed.count === 0) {
+          throw new DeletionInProgressError();
+        }
+      } else {
+        await database.deletionRequest.update({
+          where: { id: deletionReq.id },
+          data: { status: 'PROCESSING' },
+        });
+      }
 
       const candidateId = deletionReq.candidateId;
 
@@ -1842,18 +2092,22 @@ export function createConsentRepository(
         select: { id: true, objectKey: true },
       });
 
+      const deletedObjectKeys = new Set<string>();
+
       // Explicit object-storage deletion handling:
       // 404 / StorageNotFoundError / ENOENT counts as deleted
       // Network/timeout/500 errors remain retryable: update status to PARTIALLY_BLOCKED and abort
       for (const r of resumes) {
         try {
           await storageDeleteFn(r.objectKey);
+          deletedObjectKeys.add(r.objectKey);
         } catch (err: unknown) {
           if (
             err instanceof StorageNotFoundError ||
             (err as NodeJS.ErrnoException)?.code === 'ENOENT' ||
             (err as { status?: number })?.status === 404
           ) {
+            deletedObjectKeys.add(r.objectKey);
             continue;
           }
           const errMsg = err instanceof Error ? err.message : String(err);
@@ -1861,10 +2115,11 @@ export function createConsentRepository(
             where: { id: deletionReq.id },
             data: {
               status: 'PARTIALLY_BLOCKED',
+              processedAt: new Date(),
               resultSummary: `Storage deletion failed for ${r.objectKey}: ${errMsg}. Retryable.`,
             },
           });
-          throw new Error(`STORAGE_DELETION_FAILED: ${errMsg}`);
+          throw new DeletionStorageFailureError(deletionReq.id, errMsg);
         }
       }
 
@@ -1872,6 +2127,7 @@ export function createConsentRepository(
       const now = new Date();
 
       // Right-to-erasure cascading cleanup in strict foreign-key dependency order
+      let newlyAttachedObjectKey: string | null = null;
       await database.$transaction(async (tx) => {
         if (typeof (tx as { $queryRaw?: unknown }).$queryRaw === 'function') {
           await tx.$queryRaw(Prisma.sql`
@@ -1880,6 +2136,27 @@ export function createConsentRepository(
               AND organization_id = ${organizationId}::uuid
             FOR UPDATE
           `);
+        }
+
+        // Defense-in-depth: verify no new resume document was attached before candidates lock
+        if (typeof tx.resumeDocument?.findMany === 'function') {
+          const currentResumes = await tx.resumeDocument.findMany({
+            where: { candidateId, organizationId },
+            select: { id: true, objectKey: true },
+          });
+          const unpurged = currentResumes.find((r) => !deletedObjectKeys.has(r.objectKey));
+          if (unpurged) {
+            newlyAttachedObjectKey = unpurged.objectKey;
+            await tx.deletionRequest.update({
+              where: { id: deletionReq.id },
+              data: {
+                status: 'PARTIALLY_BLOCKED',
+                processedAt: now,
+                resultSummary: `Additional resume document ${unpurged.objectKey} detected during erasure; queued for retry.`,
+              },
+            });
+            return;
+          }
         }
 
         // Step A: Terminate and detach processing jobs for candidate's resumes
@@ -1904,6 +2181,22 @@ export function createConsentRepository(
 
         // Step A2: Defense-in-depth irreversible erasure of any candidate email_outbox records across all states
         await eraseCandidateEmailOutbox(tx, organizationId, candidateId, now);
+
+        // Step A3: Scrub any legacy plaintext confirmationName from historical audit_logs for this candidate
+        // (pre-Phase-2 CONSENT_ACCEPTED_AND_RECORDED rows had candidate_id = NULL)
+        if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
+          await tx.$executeRaw(Prisma.sql`
+            UPDATE "audit_logs"
+            SET metadata_json = metadata_json - 'confirmationName'
+            WHERE organization_id = ${organizationId}::uuid
+              AND (
+                candidate_id = ${candidateId}::uuid
+                OR resource_id = ${candidateId}::text
+                OR metadata_json->>'candidateId' = ${candidateId}::text
+              )
+              AND metadata_json ? 'confirmationName'
+          `);
+        }
 
         // Step B: Find candidate submissions
         const submissions = await tx.candidateSubmission.findMany({
@@ -2113,6 +2406,13 @@ export function createConsentRepository(
           },
         });
       });
+
+      if (newlyAttachedObjectKey) {
+        throw new DeletionStorageFailureError(
+          deletionReq.id,
+          `Additional resume object ${newlyAttachedObjectKey} requires deletion retry`,
+        );
+      }
 
       return {
         deletionRequestId: deletionReq.id,

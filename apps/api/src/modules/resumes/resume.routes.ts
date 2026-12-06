@@ -44,7 +44,18 @@ function handleError(error: unknown, response: Response): void {
     response.status(403).json({ error: 'forbidden' });
   } else if (error instanceof FileTooLargeError) {
     response.status(413).json({ error: 'file_too_large', message: error.message });
-  } else if (error instanceof TooManyFilesError || error instanceof MultipartUploadError) {
+  } else if (error instanceof MultipartUploadError) {
+    const status = error.statusCode || 400;
+    const code =
+      status === 404
+        ? 'not_found'
+        : status === 409
+          ? 'conflict'
+          : status === 413
+            ? 'file_too_large'
+            : 'invalid_request';
+    response.status(status).json({ error: code, message: error.message });
+  } else if (error instanceof TooManyFilesError) {
     response.status(400).json({ error: 'invalid_request', message: error.message });
   } else {
     response.status(503).json({ error: 'service_unavailable' });

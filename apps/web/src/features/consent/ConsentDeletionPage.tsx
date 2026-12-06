@@ -50,13 +50,13 @@ export function sanitizeUrlToken(): void {
 }
 
 export function ConsentDeletionPage(): React.JSX.Element {
-  const [token, setToken] = useState<string | null>(() => {
-    const extracted = extractTokenFromUrl();
-    if (extracted) {
+  const [token, setToken] = useState<string | null>(() => extractTokenFromUrl());
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && (window.location.hash || window.location.search)) {
       sanitizeUrlToken();
     }
-    return extracted;
-  });
+  }, []);
 
   // Request mode state
   const [email, setEmail] = useState('');
@@ -81,6 +81,10 @@ export function ConsentDeletionPage(): React.JSX.Element {
       if (newToken) {
         sanitizeUrlToken();
         setToken(newToken);
+        setConfirmResult(null);
+        setConfirmAcknowledged(false);
+        setConfirmStatus('idle');
+        setConfirmError(null);
       }
     };
 
@@ -169,44 +173,79 @@ export function ConsentDeletionPage(): React.JSX.Element {
         {token ? (
           <div className="space-y-6">
             {confirmStatus === 'confirmed' && confirmResult ? (
-              <Card className="border-success/30 p-6 sm:p-8">
-                <div className="text-center">
-                  <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-success-subtle text-success">
-                    <CheckCircle2 className="h-6 w-6" aria-hidden="true" />
+              confirmResult.status === 'PENDING_RETRY' ? (
+                <Card className="border-warning/40 p-6 sm:p-8">
+                  <div className="text-center">
+                    <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-warning-subtle text-warning">
+                      <AlertTriangle className="h-6 w-6" aria-hidden="true" />
+                    </div>
+                    <Badge tone="warning" className="mb-2">
+                      Data Erasure Queued for Automatic Completion
+                    </Badge>
+                    <h2 className="text-xl font-semibold text-fg-default">
+                      Your Deletion Request Is Confirmed and In Progress
+                    </h2>
+                    <p className="mt-3 text-sm leading-relaxed text-fg-muted">
+                      {confirmResult.message ??
+                        'All active processing and notifications for your record have been halted immediately. Final document storage erasure is temporarily delayed and will complete automatically.'}
+                    </p>
+                    <div className="mt-6">
+                      <Button
+                        variant="secondary"
+                        onClick={() => {
+                          setToken(null);
+                          setConfirmStatus('idle');
+                          setConfirmResult(null);
+                          setConfirmAcknowledged(false);
+                        }}
+                      >
+                        Return to Request Form
+                      </Button>
+                    </div>
                   </div>
-                  <Badge tone="success" className="mb-2">
-                    Data Erasure Completed
-                  </Badge>
-                  <h2 className="text-xl font-semibold text-fg-default">
-                    Your Data Has Been Permanently Erased
-                  </h2>
-                  <p className="mt-3 text-sm leading-relaxed text-fg-muted">
-                    All candidate records, stored resume documents, AI evaluations, criteria
-                    assessments, and profile information have been permanently purged from our
-                    databases and object storage.
-                  </p>
-                  <div className="mt-6 rounded-lg bg-canvas-subtle p-4 text-left text-xs text-fg-subtle">
-                    <div className="font-medium text-fg-default">Erasure Summary</div>
-                    <ul className="mt-2 list-inside list-disc space-y-1">
-                      <li>Candidate identity cryptographically redacted</li>
-                      <li>Uploaded CV documents deleted from secure cloud storage</li>
-                      <li>Extracted skills, assessments, and submission pipelines purged</li>
-                      <li>Associated processing jobs and scheduled interviews terminated</li>
-                    </ul>
+                </Card>
+              ) : (
+                <Card className="border-success/30 p-6 sm:p-8">
+                  <div className="text-center">
+                    <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-success-subtle text-success">
+                      <CheckCircle2 className="h-6 w-6" aria-hidden="true" />
+                    </div>
+                    <Badge tone="success" className="mb-2">
+                      Data Erasure Completed
+                    </Badge>
+                    <h2 className="text-xl font-semibold text-fg-default">
+                      Your Data Has Been Permanently Erased
+                    </h2>
+                    <p className="mt-3 text-sm leading-relaxed text-fg-muted">
+                      All candidate records, stored resume documents, AI evaluations, criteria
+                      assessments, and profile information have been permanently purged from our
+                      databases and object storage.
+                    </p>
+                    <div className="mt-6 rounded-lg bg-canvas-subtle p-4 text-left text-xs text-fg-subtle">
+                      <div className="font-medium text-fg-default">Erasure Summary</div>
+                      <ul className="mt-2 list-inside list-disc space-y-1">
+                        <li>Candidate identity cryptographically redacted</li>
+                        <li>Uploaded CV documents deleted from secure cloud storage</li>
+                        <li>Extracted skills, assessments, and submission pipelines purged</li>
+                        <li>Associated processing jobs and scheduled interviews terminated</li>
+                      </ul>
+                    </div>
+                    <div className="mt-6">
+                      <Button
+                        variant="secondary"
+                        onClick={() => {
+                          setToken(null);
+                          setConfirmStatus('idle');
+                          setConfirmResult(null);
+                          setConfirmAcknowledged(false);
+                        }}
+                      >
+                        Return to Request Form
+                      </Button>
+                    </div>
                   </div>
-                  <div className="mt-6">
-                    <Button
-                      variant="secondary"
-                      onClick={() => {
-                        setToken(null);
-                        setConfirmStatus('idle');
-                      }}
-                    >
-                      Return to Request Form
-                    </Button>
-                  </div>
-                </div>
-              </Card>
+                </Card>
+              )
             ) : confirmStatus === 'invalid_token' ? (
               <Card className="border-danger/30 p-6 sm:p-8">
                 <div className="text-center">

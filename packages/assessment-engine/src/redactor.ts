@@ -63,7 +63,7 @@ const COMMON_TECH_STOP_WORDS = new Set([
 
 const EMAIL_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 const PHONE_REGEX =
-  /(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}|\b\d{10}\b|\+\d{1,3}\s?\d{9,12}\b/g;
+  /(?:\+?\d{1,3}[-. \t]?)?\(?\d{3}\)?[-. \t]?\d{3}[-. \t]?\d{4}|\+\d{1,3}[ \t.-]?(?:\(\d{1,4}\)[ \t.-]?)?(?:\d[ \t.-]?){7,13}\d\b|\b[6-9]\d{4}[ \t-]\d{5}\b|\b\d{10}\b/g;
 const URL_REGEX =
   /https?:\/\/[^\s/$.?#].[^\s]*|www\.[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}[^\s]*|linkedin\.com\/in\/[a-zA-Z0-9_-]+/gi;
 
@@ -71,7 +71,8 @@ const URL_REGEX =
 const STREET_ADDRESS_REGEX =
   /\b\d{1,5}\s+(?:[A-Za-z0-9.]+\s+){1,4}(?:Street|St\.?|Avenue|Ave\.?|Boulevard|Blvd\.?|Road|Rd\.?|Drive|Dr\.?|Lane|Ln\.?|Court|Ct\.?|Circle|Cir\.?|Way|Parkway|Pkwy\.?|Terrace|Ter\.?)(?:\s*,?\s*(?:Apt|Suite|Ste|Unit|#)\s*[A-Za-z0-9-]+)?\b/gi;
 const PO_BOX_REGEX = /\b(?:P\.?\s*O\.?\s*Box)\s+\d+\b/gi;
-const ZIP_CODE_REGEX = /\b[A-Z]{2}\s+\d{5}(?:-\d{4})?\b/g;
+const ZIP_CODE_REGEX =
+  /\b[A-Z]{2}[ \t]+\d{5}(?:-\d{4})?\b|\b(?:PIN(?:[ \t]*Code)?|Pincode|Postal[ \t]*Code)[ \t]*[:-]?[ \t]*[1-9]\d{2}[ \t]?\d{3}\b/gi;
 
 // Explicitly labeled dates of birth (strictly excludes employment date ranges like 2018 - 2022)
 const DOB_REGEX =
@@ -83,7 +84,7 @@ const SALUTATION_REGEX = /\b(?:Mr\.|Mrs\.|Ms\.|Miss)\s+[A-Z][a-z]+\b/g;
 const MARITAL_STATUS_REGEX =
   /\b(?:Marital\s+Status|Family\s+Status)\s*[:-]?\s*(?:Single|Married|Divorced|Widowed|Separated)\b/gi;
 const DEMOGRAPHIC_DECLARATION_REGEX =
-  /\b(?:Nationality|Citizenship|Religion|Caste)\s*[:-]?\s*[A-Za-z\s-]{2,30}\b/gi;
+  /\b(?:Nationality|Citizenship|Religion|Caste)[ \t]*[:-]?[ \t]*[A-Za-z \t-]{2,30}\b/gi;
 const AGE_DECLARATION_REGEX =
   /\b(?:Age\s*[:-]?\s*\d{1,2}(?:\s*years(?:\s*old)?)?|\b\d{1,2}\s+years\s+old)\b/gi;
 

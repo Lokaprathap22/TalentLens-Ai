@@ -20,6 +20,7 @@ import { Badge } from '../../components/ui/badge.js';
 import { Button } from '../../components/ui/button.js';
 import { Card } from '../../components/ui/card.js';
 import { Skeleton } from '../../components/ui/states.js';
+import { isValidIanaTimeZone, zonedDateTimeLocalToIso } from '../../lib/timezone.js';
 import type {
   ClientDecisionType,
   ClientFeedbackHistoryDecision,
@@ -143,13 +144,23 @@ function formatInterviewWindow(startIso: string, endIso: string, timezone: strin
   try {
     const s = new Date(startIso);
     const e = new Date(endIso);
+    const tzOption = isValidIanaTimeZone(timezone) ? { timeZone: timezone } : {};
     const dateStr = s.toLocaleDateString('en-US', {
       month: 'short',
       day: 'numeric',
       year: 'numeric',
+      ...tzOption,
     });
-    const startTimeStr = s.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-    const endTimeStr = e.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    const startTimeStr = s.toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      ...tzOption,
+    });
+    const endTimeStr = e.toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      ...tzOption,
+    });
     return `${dateStr}, ${startTimeStr} – ${endTimeStr} (${timezone})`;
   } catch {
     return `${startIso} (${timezone})`;
@@ -797,7 +808,11 @@ function ClientSubmissionReviewModalContent({
                               setInterviewValidationError('Please specify a date and start time.');
                               return;
                             }
-                            const start = new Date(interviewDatetime);
+                            const startIso = zonedDateTimeLocalToIso(
+                              interviewDatetime,
+                              interviewTimezone,
+                            );
+                            const start = startIso ? new Date(startIso) : new Date(NaN);
                             if (isNaN(start.getTime())) {
                               setInterviewValidationError('Invalid date/time.');
                               return;
@@ -880,11 +895,15 @@ function ClientSubmissionReviewModalContent({
                               return;
                             }
                             if (onRejectInterview) {
-                              await onRejectInterview(rejectingProposalId, trimmed);
-                              setRejectingProposalId(null);
-                              setRejectionReason('');
-                              setInterviewSuccessMsg('Interview proposal declined.');
-                              setTimeout(() => setInterviewSuccessMsg(null), 4000);
+                              try {
+                                await onRejectInterview(rejectingProposalId, trimmed);
+                                setRejectingProposalId(null);
+                                setRejectionReason('');
+                                setInterviewSuccessMsg('Interview proposal declined.');
+                                setTimeout(() => setInterviewSuccessMsg(null), 4000);
+                              } catch {
+                                // error handled via interviewError prop
+                              }
                             }
                           }}
                         >
@@ -931,9 +950,13 @@ function ClientSubmissionReviewModalContent({
                                   className="h-6 text-xs px-2.5"
                                   disabled={isInterviewLoading}
                                   onClick={async () => {
-                                    await onAcceptInterview(iv.id);
-                                    setInterviewSuccessMsg('Interview proposal accepted.');
-                                    setTimeout(() => setInterviewSuccessMsg(null), 4000);
+                                    try {
+                                      await onAcceptInterview(iv.id);
+                                      setInterviewSuccessMsg('Interview proposal accepted.');
+                                      setTimeout(() => setInterviewSuccessMsg(null), 4000);
+                                    } catch {
+                                      // error handled via interviewError prop
+                                    }
                                   }}
                                 >
                                   <Check className="h-3 w-3 mr-1" />

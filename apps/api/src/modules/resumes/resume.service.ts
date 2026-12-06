@@ -150,7 +150,7 @@ export function createResumeService(dependencies: ResumeServiceDependencies = {}
 
           let fileBuffer: Buffer;
 
-          // 1. Structure & format pre-validation
+          // 1. Read file and verify basic magic bytes before scanning
           try {
             fileBuffer = await (async () => {
               const fs = await import('node:fs/promises');
@@ -167,53 +167,12 @@ export function createResumeService(dependencies: ResumeServiceDependencies = {}
                 });
                 continue;
               }
-
-              // Validate PDF decompression bounds, page limits, and image/geometry safety before ingestion
-              try {
-                await pdfPreValidator.parse(fileBuffer);
-              } catch (err: unknown) {
-                const message =
-                  err instanceof SecurityLimitExceededError ||
-                    err instanceof InvalidDocumentFormatError ||
-                    err instanceof EncryptedDocumentError ||
-                    err instanceof DocumentProcessingTimeoutError
-                    ? err.message
-                    : 'Corrupt or unsafe PDF structure';
-                rejected.push({
-                  clientFileId: file.clientFileId,
-                  fileName: file.sanitizedFileName,
-                  reason: message,
-                  status: 'REJECTED',
-                });
-                continue;
-              }
             } else if (file.fileType === 'DOCX') {
               if (fileBuffer.length < 4 || fileBuffer.readUInt32LE(0) !== 0x04034b50) {
                 rejected.push({
                   clientFileId: file.clientFileId,
                   fileName: file.sanitizedFileName,
                   reason: 'Invalid DOCX/ZIP signature',
-                  status: 'REJECTED',
-                });
-                continue;
-              }
-
-              // Verify docx structure has word/document.xml and is safe from zip bombs
-              try {
-                // Quick check through extractor
-                await docxExtractor.parse(fileBuffer);
-              } catch (err: unknown) {
-                const message =
-                  err instanceof SecurityLimitExceededError ||
-                    err instanceof InvalidDocumentFormatError ||
-                    err instanceof EncryptedDocumentError ||
-                    err instanceof DocumentProcessingTimeoutError
-                    ? err.message
-                    : 'Corrupt or malformed DOCX archive structure';
-                rejected.push({
-                  clientFileId: file.clientFileId,
-                  fileName: file.sanitizedFileName,
-                  reason: message,
                   status: 'REJECTED',
                 });
                 continue;
@@ -229,7 +188,7 @@ export function createResumeService(dependencies: ResumeServiceDependencies = {}
             continue;
           }
 
-          // 1b. Antivirus malware scan boundary
+          // 1b. Antivirus malware scan boundary MUST execute BEFORE untrusted PDF/DOCX parsing
           try {
             const scanResult = await scanner.scan(fileBuffer, file.sanitizedFileName);
             if (scanResult.status === 'INFECTED') {
@@ -262,6 +221,60 @@ export function createResumeService(dependencies: ResumeServiceDependencies = {}
               clientFileId: file.clientFileId,
               fileName: file.sanitizedFileName,
               reason: `Antivirus scanning exception: ${(scanErr as Error)?.message ?? 'Scanner error'}; upload quarantined`,
+              status: 'REJECTED',
+            });
+            continue;
+          }
+
+          // 1c. Structure & decompression/geometry pre-validation after AV approval
+          try {
+            if (file.fileType === 'PDF') {
+              // Validate PDF decompression bounds, page limits, and image/geometry safety before ingestion
+              try {
+                await pdfPreValidator.parse(fileBuffer);
+              } catch (err: unknown) {
+                const message =
+                  err instanceof SecurityLimitExceededError ||
+                  err instanceof InvalidDocumentFormatError ||
+                  err instanceof EncryptedDocumentError ||
+                  err instanceof DocumentProcessingTimeoutError
+                    ? err.message
+                    : 'Corrupt or unsafe PDF structure';
+                rejected.push({
+                  clientFileId: file.clientFileId,
+                  fileName: file.sanitizedFileName,
+                  reason: message,
+                  status: 'REJECTED',
+                });
+                continue;
+              }
+            } else if (file.fileType === 'DOCX') {
+              // Verify docx structure has word/document.xml and is safe from zip bombs
+              try {
+                // Quick check through extractor
+                await docxExtractor.parse(fileBuffer);
+              } catch (err: unknown) {
+                const message =
+                  err instanceof SecurityLimitExceededError ||
+                  err instanceof InvalidDocumentFormatError ||
+                  err instanceof EncryptedDocumentError ||
+                  err instanceof DocumentProcessingTimeoutError
+                    ? err.message
+                    : 'Corrupt or malformed DOCX archive structure';
+                rejected.push({
+                  clientFileId: file.clientFileId,
+                  fileName: file.sanitizedFileName,
+                  reason: message,
+                  status: 'REJECTED',
+                });
+                continue;
+              }
+            }
+          } catch {
+            rejected.push({
+              clientFileId: file.clientFileId,
+              fileName: file.sanitizedFileName,
+              reason: 'Failed to inspect file structure',
               status: 'REJECTED',
             });
             continue;
@@ -372,7 +385,7 @@ export function createResumeService(dependencies: ResumeServiceDependencies = {}
                     message: 'An identical resume document already exists in this organization',
                   });
                   // Clean up storage file for the duplicate
-                  await storageService.delete(file.storageKey).catch(() => { });
+                  await storageService.delete(file.storageKey).catch(() => {});
                   const idx = savedStorageKeys.indexOf(file.storageKey);
                   if (idx !== -1) savedStorageKeys.splice(idx, 1);
                 } else {
@@ -424,13 +437,13 @@ export function createResumeService(dependencies: ResumeServiceDependencies = {}
       } catch (err) {
         // Compensation on failure: clean up files written to permanent storage
         for (const key of savedStorageKeys) {
-          await storageService.delete(key).catch(() => { });
+          await storageService.delete(key).catch(() => {});
         }
         throw err;
       } finally {
         // Clean up all temporary upload files
         for (const file of uploadedFiles) {
-          await file.cleanup().catch(() => { });
+          await file.cleanup().catch(() => {});
         }
       }
     },

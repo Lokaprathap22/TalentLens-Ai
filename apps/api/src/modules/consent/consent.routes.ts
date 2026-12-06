@@ -307,7 +307,7 @@ export function createConsentRouter(dependencies: ConsentRouterDependencies): Ro
 
     try {
       const result = await dependencies.consentService.confirmCandidateDeletion(parsed.data.token);
-      response.status(200).json(result);
+      response.status(result.status === 'PENDING_RETRY' ? 202 : 200).json(result);
     } catch (err: unknown) {
       if (err instanceof ConsentError) {
         response.status(err.statusCode).json({

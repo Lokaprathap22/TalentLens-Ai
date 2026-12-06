@@ -1,8 +1,9 @@
 import { AlertCircle, CheckCircle2, Eye, EyeOff, Lock, ShieldCheck } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
+import { useAuthOptional } from '../../app/auth.js';
 import { LogoMark, Wordmark } from '../../components/brand.js';
 import { Button, Card, CardBody, Field, Icon, Input } from '../../components/ui/index.js';
 import { apiClient, fetchCsrfToken, isApiError } from '../../lib/api-client.js';
@@ -14,6 +15,16 @@ export function ActivatePage(): React.JSX.Element {
   usePageTitle('Account Activation');
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const auth = useAuthOptional();
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current !== null) {
+        clearTimeout(redirectTimerRef.current);
+      }
+    };
+  }, []);
 
   const [token] = useState<string>(() => {
     // 1. Preferred approach: URL fragment #token=...
@@ -73,15 +84,23 @@ export function ActivatePage(): React.JSX.Element {
         password,
       });
 
-      try {
-        await fetchCsrfToken();
-      } catch {
-        // CSRF initialization fallback
+      if (auth?.establishSession) {
+        try {
+          await auth.establishSession(response.user);
+        } catch {
+          // CSRF initialization fallback already handled in AuthProvider
+        }
+      } else {
+        try {
+          await fetchCsrfToken();
+        } catch {
+          // CSRF initialization fallback
+        }
       }
 
       setIsSuccess(true);
       const landingPath = defaultLandingPathForRole(response.user.role);
-      setTimeout(() => {
+      redirectTimerRef.current = setTimeout(() => {
         void navigate(landingPath, { replace: true });
       }, 1500);
     } catch (err: unknown) {

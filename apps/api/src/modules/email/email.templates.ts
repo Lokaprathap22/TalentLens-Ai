@@ -26,14 +26,14 @@ export function renderConsentInvitation(data: ConsentInvitationTemplateData): {
   const org = escapeHtml(data.organizationName);
   const title = escapeHtml(data.requisitionTitle);
   const name = data.candidateName ? escapeHtml(data.candidateName) : 'Candidate';
-  const url = data.invitationUrl;
+  const url = escapeHtml(data.invitationUrl);
   const expiry = data.expiresAt.toUTCString();
 
   const subject = `Action Required: Consent Authorization for ${data.requisitionTitle} at ${data.organizationName}`;
 
   const html = `<!DOCTYPE html>
 <html>
-<head><meta charset="utf-8"><title>${subject}</title></head>
+<head><meta charset="utf-8"><title>${escapeHtml(subject)}</title></head>
 <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1f2937; line-height: 1.5; padding: 24px;">
   <div style="max-width: 560px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 8px; padding: 32px; background: #ffffff;">
     <h2 style="margin-top: 0; color: #111827; font-size: 20px;">Consent Authorization Request</h2>
@@ -75,14 +75,14 @@ export function renderWithdrawalVerification(data: WithdrawalVerificationTemplat
   text: string;
 } {
   const org = escapeHtml(data.organizationName);
-  const url = data.withdrawalUrl;
+  const url = escapeHtml(data.withdrawalUrl);
   const expiry = data.expiresAt.toUTCString();
 
   const subject = `Confirm Consent Withdrawal — ${data.organizationName}`;
 
   const html = `<!DOCTYPE html>
 <html>
-<head><meta charset="utf-8"><title>${subject}</title></head>
+<head><meta charset="utf-8"><title>${escapeHtml(subject)}</title></head>
 <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1f2937; line-height: 1.5; padding: 24px;">
   <div style="max-width: 560px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 8px; padding: 32px; background: #ffffff;">
     <h2 style="margin-top: 0; color: #dc2626; font-size: 20px;">Confirm Consent Withdrawal</h2>
@@ -125,14 +125,14 @@ export function renderCandidateDeletionVerification(
   text: string;
 } {
   const org = escapeHtml(data.organizationName);
-  const url = data.deletionUrl;
+  const url = escapeHtml(data.deletionUrl);
   const expiry = data.expiresAt.toUTCString();
 
   const subject = `Confirm Permanent Data Deletion — ${data.organizationName}`;
 
   const html = `<!DOCTYPE html>
 <html>
-<head><meta charset="utf-8"><title>${subject}</title></head>
+<head><meta charset="utf-8"><title>${escapeHtml(subject)}</title></head>
 <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1f2937; line-height: 1.5; padding: 24px;">
   <div style="max-width: 560px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 8px; padding: 32px; background: #ffffff;">
     <h2 style="margin-top: 0; color: #dc2626; font-size: 20px;">Confirm Permanent Candidate Data Deletion</h2>
@@ -179,7 +179,7 @@ export function renderClientSubmission(data: ClientSubmissionTemplateData): {
   const client = escapeHtml(data.clientName);
   const title = escapeHtml(data.requisitionTitle);
   const candRef = escapeHtml(data.candidateRef);
-  const url = data.portalUrl;
+  const url = escapeHtml(data.portalUrl);
   const scoreBadge =
     data.advisoryScore !== null && data.advisoryScore !== undefined
       ? `<p><strong>Advisory Match Score:</strong> ${data.advisoryScore}%</p>`
@@ -189,7 +189,7 @@ export function renderClientSubmission(data: ClientSubmissionTemplateData): {
 
   const html = `<!DOCTYPE html>
 <html>
-<head><meta charset="utf-8"><title>${subject}</title></head>
+<head><meta charset="utf-8"><title>${escapeHtml(subject)}</title></head>
 <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1f2937; line-height: 1.5; padding: 24px;">
   <div style="max-width: 560px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 8px; padding: 32px; background: #ffffff;">
     <h2 style="margin-top: 0; color: #111827; font-size: 20px;">Candidate Submission for Review</h2>
@@ -243,7 +243,7 @@ export function renderClientFeedback(data: ClientFeedbackTemplateData): {
 
   const html = `<!DOCTYPE html>
 <html>
-<head><meta charset="utf-8"><title>${subject}</title></head>
+<head><meta charset="utf-8"><title>${escapeHtml(subject)}</title></head>
 <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1f2937; line-height: 1.5; padding: 24px;">
   <div style="max-width: 560px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 8px; padding: 32px; background: #ffffff;">
     <h2 style="margin-top: 0; color: #111827; font-size: 20px;">Client Feedback Received</h2>
@@ -254,7 +254,7 @@ export function renderClientFeedback(data: ClientFeedbackTemplateData): {
       ${reasonText ? `<p style="margin: 8px 0 0 0; font-size: 14px; color: #374151;">"${reasonText}"</p>` : ''}
     </div>
     <div style="margin: 28px 0;">
-      <a href="${data.dashboardUrl}" style="background-color: #2563eb; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: 600; display: inline-block;">Open Candidate Workspace</a>
+      <a href="${escapeHtml(data.dashboardUrl)}" style="background-color: #2563eb; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: 600; display: inline-block;">Open Candidate Workspace</a>
     </div>
   </div>
 </body>
@@ -295,7 +295,7 @@ export function renderInterviewNotification(data: InterviewNotificationTemplateD
 
   const html = `<!DOCTYPE html>
 <html>
-<head><meta charset="utf-8"><title>${subject}</title></head>
+<head><meta charset="utf-8"><title>${escapeHtml(subject)}</title></head>
 <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1f2937; line-height: 1.5; padding: 24px;">
   <div style="max-width: 560px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 8px; padding: 32px; background: #ffffff;">
     <h2 style="margin-top: 0; color: #111827; font-size: 20px;">Interview Schedule Update</h2>
@@ -329,14 +329,14 @@ export function renderAccountActivation(data: AccountActivationTemplateData): {
 } {
   const org = escapeHtml(data.organizationName);
   const name = data.userName ? escapeHtml(data.userName) : 'Team Member';
-  const url = data.activationUrl;
+  const url = escapeHtml(data.activationUrl);
   const expiry = data.expiresAt.toUTCString();
 
   const subject = `Activate Your TalentLens AI Account — ${data.organizationName}`;
 
   const html = `<!DOCTYPE html>
 <html>
-<head><meta charset="utf-8"><title>${subject}</title></head>
+<head><meta charset="utf-8"><title>${escapeHtml(subject)}</title></head>
 <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1f2937; line-height: 1.5; padding: 24px;">
   <div style="max-width: 560px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 8px; padding: 32px; background: #ffffff;">
     <h2 style="margin-top: 0; color: #111827; font-size: 20px;">Welcome to TalentLens AI</h2>
@@ -379,14 +379,14 @@ export function renderPasswordReset(data: PasswordResetTemplateData): {
 } {
   const org = escapeHtml(data.organizationName);
   const name = data.userName ? escapeHtml(data.userName) : 'User';
-  const url = data.resetUrl;
+  const url = escapeHtml(data.resetUrl);
   const expiry = data.expiresAt.toUTCString();
 
   const subject = `Reset Your TalentLens AI Password — ${data.organizationName}`;
 
   const html = `<!DOCTYPE html>
 <html>
-<head><meta charset="utf-8"><title>${subject}</title></head>
+<head><meta charset="utf-8"><title>${escapeHtml(subject)}</title></head>
 <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1f2937; line-height: 1.5; padding: 24px;">
   <div style="max-width: 560px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 8px; padding: 32px; background: #ffffff;">
     <h2 style="margin-top: 0; color: #111827; font-size: 20px;">Password Reset Request</h2>

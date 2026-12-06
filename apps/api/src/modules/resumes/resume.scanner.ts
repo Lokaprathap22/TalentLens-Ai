@@ -106,18 +106,18 @@ export class ClamAvScanner implements ResumeScanner {
         if (responseBuffer.includes('\0') || responseBuffer.includes('\n')) {
           const trimmed = responseBuffer.replace(/[\0\r\n]+$/, '').trim();
 
-          if (trimmed.includes('FOUND')) {
-            const threatMatch = /stream:\s*(.+?)\s+FOUND/i.exec(trimmed);
+          if (/^stream:\s*OK$/i.test(trimmed)) {
+            safeResolve({
+              status: 'CLEAN',
+            });
+          } else if (/\bFOUND$/i.test(trimmed)) {
+            const threatMatch = /stream:\s*(.+?)\s+FOUND$/i.exec(trimmed);
             const threatName = threatMatch && threatMatch[1] ? threatMatch[1] : 'Malware detected';
             safeResolve({
               status: 'INFECTED',
               threatName,
             });
-          } else if (trimmed.includes('OK')) {
-            safeResolve({
-              status: 'CLEAN',
-            });
-          } else if (trimmed.includes('ERROR')) {
+          } else if (/\bERROR\b/i.test(trimmed)) {
             safeResolve({
               status: 'ERROR',
               errorMessage: `ClamAV daemon returned error: ${trimmed}`,
@@ -135,6 +135,20 @@ export class ClamAvScanner implements ResumeScanner {
         safeResolve({
           status: 'ERROR',
           errorMessage: `ClamAV socket connection error: ${err.message}`,
+        });
+      });
+
+      socket.once('end', () => {
+        safeResolve({
+          status: 'ERROR',
+          errorMessage: 'ClamAV connection closed without response',
+        });
+      });
+
+      socket.once('close', () => {
+        safeResolve({
+          status: 'ERROR',
+          errorMessage: 'ClamAV connection closed without response',
         });
       });
     });

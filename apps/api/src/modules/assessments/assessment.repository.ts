@@ -49,7 +49,7 @@ export interface AssessmentRepository {
     requisitionId: string,
     candidateId: string,
     resumeDocumentId: string,
-  ): Promise<{ jobId: string; batchId: string; status: string }>;
+  ): Promise<{ jobId: string; batchId: string; status: string; isExisting?: boolean }>;
 
   getAssessmentById(
     principal: AuthenticatedPrincipal,
@@ -121,12 +121,25 @@ export function createAssessmentRepository(
       const approvedScorecard = requisition.scorecardVersions[0];
       if (!approvedScorecard || approvedScorecard.criteria.length === 0) return null;
 
-      // 2. Resume Document check
+      // 2. Resume Document check (must belong to organization, be PARSED, belong to ACTIVE candidate,
+      // and be associated with this requisition via a processing batch/job)
       const resume = await database.resumeDocument.findFirst({
         where: {
           id: resumeDocumentId,
           organizationId: principal.organizationId,
           parseStatus: 'PARSED',
+          candidate: {
+            recordStatus: 'ACTIVE',
+          },
+          processingJobs: {
+            some: {
+              organizationId: principal.organizationId,
+              batch: {
+                requisitionId,
+                organizationId: principal.organizationId,
+              },
+            },
+          },
         },
         include: {
           extractions: {
@@ -161,10 +174,14 @@ export function createAssessmentRepository(
       const criteria: ScorecardCriterionDefinition[] = approvedScorecard.criteria.map((c) => {
         let minScore: number | undefined;
         let maxScore: number | undefined;
+        let description: string | undefined;
         if (c.ruleJson && typeof c.ruleJson === 'object' && !Array.isArray(c.ruleJson)) {
           const rule = c.ruleJson as Record<string, unknown>;
           if (typeof rule['minScore'] === 'number') minScore = rule['minScore'];
           if (typeof rule['maxScore'] === 'number') maxScore = rule['maxScore'];
+          if (typeof rule['description'] === 'string' && rule['description'].trim().length > 0) {
+            description = rule['description'].trim();
+          }
         }
         return {
           id: c.id,
@@ -173,6 +190,7 @@ export function createAssessmentRepository(
           category: c.category,
           requirementType: c.requirementType as 'MUST_HAVE' | 'PREFERRED',
           weight: Number(c.weight),
+          description,
           minScore,
           maxScore,
         };
@@ -278,13 +296,85 @@ export function createAssessmentRepository(
 
     async enqueueAssessmentJob(principal, requisitionId, candidateId, resumeDocumentId) {
       return database.$transaction(async (tx) => {
-        // Create an assessment batch
+        // Global lock order: lock candidate FIRST (FOR UPDATE) to prevent race with deletion/withdrawal
+        // and to serialize concurrent duplicate assessment enqueue requests for this candidate
+        let candidateRecordStatus: string | undefined;
+        if (typeof (tx as { $queryRaw?: unknown }).$queryRaw === 'function') {
+          const candidateRows = await tx.$queryRaw<Array<{ id: string; record_status: string }>>(
+            Prisma.sql`
+              SELECT id, record_status
+              FROM "candidates"
+              WHERE id = ${candidateId}::uuid
+                AND organization_id = ${principal.organizationId}::uuid
+              FOR UPDATE
+            `,
+          );
+          candidateRecordStatus = candidateRows[0]?.record_status;
+        } else if (typeof tx.candidate?.findFirst === 'function') {
+          const candidateRec = await tx.candidate.findFirst({
+            where: { id: candidateId, organizationId: principal.organizationId },
+            select: { id: true, recordStatus: true },
+          });
+          candidateRecordStatus = candidateRec?.recordStatus;
+        } else {
+          candidateRecordStatus = 'ACTIVE';
+        }
+
+        if (candidateRecordStatus !== 'ACTIVE') {
+          throw new Error('CANDIDATE_DELETION_PENDING');
+        }
+
+        // Re-verify active HIRING_USE consent inside the candidate lock
+        if (typeof tx.candidateConsent?.findFirst === 'function') {
+          const activeConsent = await tx.candidateConsent.findFirst({
+            where: {
+              organizationId: principal.organizationId,
+              candidateId,
+              requisitionId,
+              purpose: 'HIRING_USE',
+              status: 'ACTIVE',
+              withdrawnAt: null,
+              policyVersion: { not: '' },
+            },
+            select: { id: true },
+          });
+          if (!activeConsent) {
+            throw new Error('ASSESSMENT_CONSENT_REQUIRED');
+          }
+        }
+
+        // Re-check for an existing active ASSESS_CANDIDATE job inside the candidate lock (eliminates TOCTOU duplicate jobs)
+        if (typeof tx.processingJob?.findFirst === 'function') {
+          const existingActiveJob = await tx.processingJob.findFirst({
+            where: {
+              organizationId: principal.organizationId,
+              resumeDocumentId,
+              jobType: 'ASSESS_CANDIDATE',
+              status: {
+                in: ['QUEUED', 'PROCESSING', 'HELD_FOR_AUTHORIZATION', 'RETRYABLE_FAILURE'],
+              },
+              batch: { requisitionId, organizationId: principal.organizationId },
+            },
+            select: { id: true, batchId: true, status: true },
+          });
+          if (existingActiveJob) {
+            return {
+              jobId: existingActiveJob.id,
+              batchId: existingActiveJob.batchId,
+              status: existingActiveJob.status,
+              isExisting: true,
+            };
+          }
+        }
+
+        // Create an assessment batch (closed single-file batch so worker rolls up final status)
         const batch = await tx.processingBatch.create({
           data: {
             organizationId: principal.organizationId,
             requisitionId,
             createdById: principal.userId,
             totalFiles: 1,
+            isOpen: false,
             status: 'PROCESSING',
           },
         });
@@ -318,6 +408,7 @@ export function createAssessmentRepository(
           jobId: job.id,
           batchId: batch.id,
           status: job.status,
+          isExisting: false,
         };
       });
     },
@@ -466,6 +557,35 @@ export function createAssessmentRepository(
     async completeAssessment(params) {
       try {
         return await database.$transaction(async (tx) => {
+          // 0. Global lock order: lock candidate FIRST (FOR UPDATE) before acquiring processing_jobs lock
+          // to prevent deadlocks with deletion/withdrawal and reject DELETION_PENDING candidates.
+          const candidateRows = await tx.$queryRaw<Array<{ id: string; record_status: string }>>(
+            Prisma.sql`
+              SELECT id, record_status
+              FROM "candidates"
+              WHERE id = ${params.candidateId}::uuid
+                AND organization_id = ${params.organizationId}::uuid
+              FOR UPDATE
+            `,
+          );
+          if (!candidateRows[0] || candidateRows[0].record_status !== 'ACTIVE') {
+            await tx.$executeRaw(Prisma.sql`
+              UPDATE "processing_jobs"
+              SET status = 'FAILED',
+                  last_error_code = ${candidateRows[0] ? 'CANDIDATE_DELETION_PENDING' : 'CANDIDATE_NOT_FOUND'},
+                  finished_at = NOW(),
+                  lease_expires_at = NULL,
+                  locked_by = NULL,
+                  lease_token = NULL,
+                  updated_at = NOW()
+              WHERE id = ${params.jobId}::uuid
+                AND status = 'PROCESSING'
+                AND locked_by = ${params.workerId}
+                AND lease_token = ${params.leaseToken}::uuid
+            `);
+            return false;
+          }
+
           // 1a. Acquire row-level lock on the processing job
           const leaseLock = await tx.$executeRaw(Prisma.sql`
             SELECT id FROM "processing_jobs"

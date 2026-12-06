@@ -547,6 +547,42 @@ describe('Resume Ingestion Service — Security and Ingestion Controls', () => {
       expect(result.rejected[0]?.reason).toContain('Win.Test.EICAR_HDB-1');
       expect(saveSpy).not.toHaveBeenCalled();
     });
+
+    it('runs antivirus scanning BEFORE untrusted DOCX archive parsing so infected malformed archives fail at AV boundary', async () => {
+      const saveSpy = vi.spyOn(mockStorageService, 'save');
+      const scanner = new MockResumeScanner();
+      const mockRepo: Partial<ResumeRepository> = {
+        findAuthorizedRequisition: vi.fn(async () => ({
+          id: 'req-1',
+          title: 'Engineer',
+          organizationId: 'org-1',
+        })),
+        findExistingResumeBySha256: vi.fn(async () => null),
+        createResumeBatch: vi.fn(),
+      };
+
+      const service = createResumeService({
+        repository: mockRepo as ResumeRepository,
+        storageService: mockStorageService,
+        scanner,
+      });
+
+      // Valid ZIP magic bytes + EICAR signature, but deliberately malformed archive structure
+      const infectedMalformedDocx = Buffer.concat([
+        Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+        Buffer.from(EICAR_SIGNATURE, 'ascii'),
+      ]);
+      const req = createMockUploadStream([
+        { filename: 'infected-corrupt.docx', content: infectedMalformedDocx },
+      ]);
+
+      const result = await service.uploadResumes(recruiterPrincipal, 'req-1', req);
+
+      expect(result.acceptedCount).toBe(0);
+      expect(result.rejectedCount).toBe(1);
+      expect(result.rejected[0]?.reason).toContain('Malware detected');
+      expect(saveSpy).not.toHaveBeenCalled();
+    });
   });
 
   describe('Per-slot clientFileId correlation', () => {

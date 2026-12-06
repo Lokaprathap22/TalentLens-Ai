@@ -612,18 +612,33 @@ export function createWorkflowService(
         throw new WorkflowConsentRequiredError();
       }
 
-      // 4. Consent notice must explicitly cover client sharing
-      // If the notice hash was captured, verify that it matches the notice generated with client disclosure
-      if (consent.noticeTextHash) {
-        const genericNotice = generateConsentNotice({
-          organizationName: 'Hiring Organization',
-          requisitionTitle: requisition.title,
-        });
+      // 4. Consent notice must explicitly cover client sharing (fail closed on missing or mismatched hash)
+      const storedNoticeHash = consent.noticeTextHash?.trim().toLowerCase() ?? '';
+      const organizationName = requisition.organization?.name?.trim() ?? '';
+      const clientName = requisition.client?.name?.trim() ?? '';
+      if (!storedNoticeHash || !organizationName || !clientName) {
+        throw new WorkflowConsentMissingClientSharingError();
+      }
 
-        // If the hash exactly matches a generic notice without clientName, client sharing was NOT authorized
-        if (consent.noticeTextHash === genericNotice.noticeTextHash) {
-          throw new WorkflowConsentMissingClientSharingError();
-        }
+      const expectedNoticeWithCandidateCode = detail.candidate?.candidateCode
+        ? generateConsentNotice({
+            organizationName,
+            requisitionTitle: requisition.title,
+            clientName,
+            candidateCode: detail.candidate.candidateCode,
+          }).noticeTextHash.toLowerCase()
+        : null;
+      const expectedNoticeWithoutCandidateCode = generateConsentNotice({
+        organizationName,
+        requisitionTitle: requisition.title,
+        clientName,
+      }).noticeTextHash.toLowerCase();
+
+      if (
+        storedNoticeHash !== expectedNoticeWithCandidateCode &&
+        storedNoticeHash !== expectedNoticeWithoutCandidateCode
+      ) {
+        throw new WorkflowConsentMissingClientSharingError();
       }
 
       // 5. Assessment must exist
@@ -765,6 +780,7 @@ export function createWorkflowService(
         principal.organizationId,
         clientId,
         submissionId,
+        principal.userId,
       );
 
       if (!submission) {

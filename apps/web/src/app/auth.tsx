@@ -114,6 +114,7 @@ export interface AuthContextValue {
   logoutError: string | null;
   clearLogoutError: () => void;
   login: (input: LoginInput) => Promise<AuthenticatedUser>;
+  establishSession?: ((user: AuthenticatedUser) => Promise<void>) | undefined;
   logout: () => Promise<void>;
   retryInitialization: () => Promise<void>;
   updateUser: (user: AuthenticatedUser) => void;
@@ -338,6 +339,26 @@ export function AuthProvider({ children }: { children: ReactNode }): React.JSX.E
     [initializeCsrfForUser],
   );
 
+  const establishSession = useCallback(
+    async (user: AuthenticatedUser): Promise<void> => {
+      if (!isValidAuthenticatedUser(user)) {
+        clearCsrfToken();
+        throw new ApiError({
+          status: 502,
+          code: 'invalid_response_format',
+          message: 'Received an unexpected authentication response from the server.',
+        });
+      }
+      const version = ++operationVersionRef.current;
+      pendingUserRef.current = null;
+      setIsInitializing(false);
+      setLogoutError(null);
+      clearCsrfToken();
+      await initializeCsrfForUser(user, version);
+    },
+    [initializeCsrfForUser],
+  );
+
   const logout = useCallback(async (): Promise<void> => {
     const logoutVersion = ++operationVersionRef.current;
     setIsLoggingOut(true);
@@ -386,6 +407,7 @@ export function AuthProvider({ children }: { children: ReactNode }): React.JSX.E
       logoutError,
       clearLogoutError,
       login,
+      establishSession,
       logout,
       retryInitialization,
       updateUser,
@@ -397,6 +419,7 @@ export function AuthProvider({ children }: { children: ReactNode }): React.JSX.E
       logoutError,
       clearLogoutError,
       login,
+      establishSession,
       logout,
       retryInitialization,
       updateUser,

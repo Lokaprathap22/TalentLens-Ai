@@ -27,6 +27,11 @@ import { Dialog } from '../../components/ui/dialog.js';
 import { EmptyState, Skeleton } from '../../components/ui/states.js';
 import { StatusBadge } from '../../components/ui/status-badge.js';
 import { PageHeader } from '../../layouts/PageHeader.js';
+import {
+  formatInstantInTimeZone,
+  isValidIanaTimeZone,
+  zonedWallTimeToIso,
+} from '../../lib/timezone.js';
 import { usePageTitle } from '../../lib/use-page-title.js';
 import { formatInterviewFormatLabel, formatInterviewSchedule } from './types.js';
 import type { InterviewFormat, InterviewItem, InterviewStatusCategory } from './types.js';
@@ -84,7 +89,7 @@ export function InterviewsPage(): React.JSX.Element {
 
   // Sign out for client hiring manager top bar
   const handleSignOut = (): void => {
-    void logout().catch(() => { });
+    void logout().catch(() => {});
   };
 
   // Actions
@@ -140,13 +145,14 @@ export function InterviewsPage(): React.JSX.Element {
   const openRescheduleModal = useCallback((item: InterviewItem): void => {
     setRescheduleItem(item);
     setRescheduleError(null);
+    const targetTz = isValidIanaTimeZone(item.timezone || '') ? item.timezone : 'UTC';
     try {
-      const start = new Date(item.startAt);
-      const end = new Date(item.endAt);
-      setRescheduleDate(start.toISOString().split('T')[0] ?? '');
-      setRescheduleStartTime(start.toTimeString().slice(0, 5));
-      setRescheduleEndTime(end.toTimeString().slice(0, 5));
-      setRescheduleTimezone(item.timezone || 'UTC');
+      const startParts = formatInstantInTimeZone(item.startAt, targetTz);
+      const endParts = formatInstantInTimeZone(item.endAt, targetTz);
+      setRescheduleDate(startParts?.date ?? '');
+      setRescheduleStartTime(startParts?.time ?? '10:00');
+      setRescheduleEndTime(endParts?.time ?? '11:00');
+      setRescheduleTimezone(targetTz);
       setRescheduleFormat(item.format || 'VIDEO');
     } catch {
       setRescheduleDate('');
@@ -169,8 +175,20 @@ export function InterviewsPage(): React.JSX.Element {
       return;
     }
 
-    const startIso = new Date(`${rescheduleDate}T${rescheduleStartTime}:00`).toISOString();
-    const endIso = new Date(`${rescheduleDate}T${rescheduleEndTime}:00`).toISOString();
+    const trimmedTz = rescheduleTimezone.trim() || 'UTC';
+    if (!isValidIanaTimeZone(trimmedTz)) {
+      setRescheduleError(
+        'Please enter a valid IANA timezone (e.g. UTC, Asia/Kolkata, America/New_York).',
+      );
+      return;
+    }
+
+    const startIso = zonedWallTimeToIso(rescheduleDate, rescheduleStartTime, trimmedTz);
+    const endIso = zonedWallTimeToIso(rescheduleDate, rescheduleEndTime, trimmedTz);
+    if (!startIso || !endIso) {
+      setRescheduleError('Please enter a valid date and time.');
+      return;
+    }
 
     if (new Date(startIso) >= new Date(endIso)) {
       setRescheduleError('End time must be later than start time.');
@@ -181,7 +199,7 @@ export function InterviewsPage(): React.JSX.Element {
     const ok = await handleReschedule(rescheduleItem, {
       startAt: startIso,
       endAt: endIso,
-      timezone: rescheduleTimezone,
+      timezone: trimmedTz,
       format: rescheduleFormat,
     });
     if (ok) {

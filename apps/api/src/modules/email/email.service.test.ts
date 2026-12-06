@@ -541,5 +541,26 @@ describe('TransactionalEmailService & Outbox Subsystem', () => {
       const updated = await outboxStore.getRecord(records[0]!.id);
       expect(updated?.status).toBe('SENT');
     });
+
+    it('escapes HTML injection payloads in email <title> and href attributes across templates', async () => {
+      const provider = new InMemoryEmailProvider();
+      const outboxStore = new InMemoryEmailOutboxStore();
+      const service = new TransactionalEmailService({ provider, outboxStore });
+
+      await service.sendConsentInvitation({
+        to: 'candidate@example.com',
+        organizationName: 'Acme </title><script>alert(1)</script>',
+        requisitionTitle: 'Backend "Engineer" <img src=x>',
+        invitationUrl: 'https://app.talentlens.ai/consent#token=abc" onclick="evil()',
+        expiresAt: new Date(Date.now() + 86400000),
+      });
+
+      expect(provider.sentMessages).toHaveLength(1);
+      const html = provider.sentMessages[0]!.html;
+      expect(html).not.toContain('</title><script>');
+      expect(html).not.toContain('" onclick="evil()');
+      expect(html).toContain('&lt;/title&gt;&lt;script&gt;alert(1)&lt;/script&gt;');
+      expect(html).toContain('&quot; onclick=&quot;evil()');
+    });
   });
 });

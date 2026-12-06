@@ -12,9 +12,9 @@ export interface InterviewItem {
   requisitionTitle: string;
   clientId: string;
   clientName: string;
-  candidateId: string;
+  candidateId?: string | undefined;
   candidateCode: string;
-  proposerUserId: string;
+  proposerUserId?: string | undefined;
   proposerRole: 'RECRUITER' | 'CLIENT_HIRING_MANAGER';
   startAt: string;
   endAt: string;

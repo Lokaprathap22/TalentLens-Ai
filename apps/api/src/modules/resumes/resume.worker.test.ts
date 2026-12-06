@@ -83,6 +83,7 @@ describe('Resume Background Worker Processor', () => {
         extractedText: 'Parsed candidate text',
         qualityStatus: 'COMPLETE',
       }),
+      '00000000-0000-0000-0000-000000000001',
     );
   });
 
@@ -124,6 +125,83 @@ describe('Resume Background Worker Processor', () => {
     const processed = await worker.processNextJob();
     expect(processed).toBe(true);
 
-    expect(failSpy).toHaveBeenCalledWith('job-1', 'doc-1', 'Decompression failure', false);
+    expect(failSpy).toHaveBeenCalledWith(
+      'job-1',
+      'doc-1',
+      'Decompression failure',
+      false,
+      '00000000-0000-0000-0000-000000000002',
+    );
+  });
+
+  it('drains in-flight job on stop() without starting a second job', async () => {
+    let releaseParse!: () => void;
+    let parseStarted!: () => void;
+    const parseStartedPromise = new Promise<void>((resolve) => {
+      parseStarted = resolve;
+    });
+
+    const completeSpy = vi.fn(async () => true);
+    const claimSpy = vi.fn(async () => ({
+      id: 'job-drain-1',
+      batchId: 'batch-1',
+      organizationId: 'org-1',
+      resumeDocumentId: 'doc-1',
+      jobType: 'EXTRACT_TEXT',
+      attempts: 1,
+      leaseToken: '00000000-0000-0000-0000-000000000009',
+      lockedBy: 'worker-1',
+      leaseExpiresAt: new Date(Date.now() + 300_000),
+      resumeDocument: {
+        id: 'doc-1',
+        objectKey: '2026-11/drain.pdf',
+        fileType: 'PDF' as const,
+        organizationId: 'org-1',
+      },
+    }));
+
+    const slowParser: Partial<ResumeParsingService> = {
+      parse: vi.fn(async () => {
+        parseStarted();
+        await new Promise<void>((resolve) => {
+          releaseParse = resolve;
+        });
+        return {
+          extractedText: 'Drained text',
+          pageMapJson: { pages: [] },
+          parser: 'talentlens-pdf-v1',
+          ocrUsed: false,
+          qualityStatus: 'COMPLETE' as const,
+        };
+      }),
+    };
+
+    const worker = new ResumeWorkerProcessor({
+      repository: {
+        claimNextProcessingJob: claimSpy,
+        completeProcessingJob: completeSpy,
+      } as unknown as ResumeRepository,
+      storageService: mockStorage,
+      parserService: slowParser as ResumeParsingService,
+      heartbeatIntervalMs: 0,
+    });
+
+    worker.start(10);
+    await parseStartedPromise;
+
+    const stopPromise = worker.stop();
+    expect(completeSpy).not.toHaveBeenCalled();
+
+    releaseParse();
+    await stopPromise;
+
+    expect(claimSpy).toHaveBeenCalledTimes(1);
+    expect(completeSpy).toHaveBeenCalledWith(
+      'job-drain-1',
+      'doc-1',
+      'org-1',
+      expect.objectContaining({ extractedText: 'Drained text' }),
+      '00000000-0000-0000-0000-000000000009',
+    );
   });
 });

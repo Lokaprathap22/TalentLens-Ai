@@ -772,4 +772,120 @@ describe.skipIf(!RUN_INTEGRATION)('scorecard repository — PostgreSQL 17 integr
       }
     });
   });
+
+  // ── Test — Concurrent updateDraft vs approve isolation ──────────────────
+
+  describe('Test — Concurrent updateDraft vs approve safety', () => {
+    it('prevents concurrent updateDraft from mutating an APPROVED scorecard and preserves version/audit integrity', async () => {
+      const fixture = await createTestFixture(pgClient);
+      try {
+        const draft = await insertVerifiedDraft(pgClient, fixture, 1);
+        const criterionId = draft.criteria[0]!.id;
+
+        // 1. Draft update succeeds before approval and preserves VERIFIED status so approve() can succeed
+        const preApproved = await repository.updateDraft(
+          fixture.principal,
+          fixture.requisitionId,
+          draft.id,
+          {
+            criteria: [
+              {
+                id: criterionId,
+                label: 'Verified TypeScript Mastery',
+                description: 'Verified before approval',
+                category: 'SKILL',
+                requirementType: 'MUST_HAVE',
+                weight: 100,
+                displayOrder: 0,
+                active: true,
+                evidence: {
+                  sourceQuote: 'TypeScript',
+                  sourceStart: 0,
+                  sourceEnd: 10,
+                  verificationStatus: 'VERIFIED',
+                },
+              },
+            ],
+          },
+        );
+        expect(preApproved?.criteria[0]?.label).toBe('Verified TypeScript Mastery');
+
+        // 2. Race approve() against an updateDraft() that attempts to change the label and drop weight
+        const [approvedResult, raceUpdateResult] = await Promise.all([
+          repository.approve(fixture.principal, fixture.requisitionId, draft.id),
+          repository.updateDraft(fixture.principal, fixture.requisitionId, draft.id, {
+            criteria: [
+              {
+                id: criterionId,
+                label: 'Post-Race Mutated Label',
+                description: 'Attempted concurrent mutation',
+                category: 'SKILL',
+                requirementType: 'MUST_HAVE',
+                weight: 100,
+                displayOrder: 0,
+                active: true,
+                evidence: {
+                  sourceQuote: 'TypeScript',
+                  sourceStart: 0,
+                  sourceEnd: 10,
+                  verificationStatus: 'VERIFIED',
+                },
+              },
+            ],
+          }),
+        ]);
+
+        expect(approvedResult).not.toBeNull();
+        expect(approvedResult!.status).toBe('APPROVED');
+
+        // Whichever serialized first, the persisted DB state MUST exactly match the approved snapshot!
+        const persisted = await repository.find(
+          fixture.organizationId,
+          fixture.recruiterId,
+          fixture.requisitionId,
+          draft.id,
+        );
+        expect(persisted?.status).toBe('APPROVED');
+        expect(persisted?.version).toBe(1);
+        expect(persisted?.criteria[0]?.label).toBe(approvedResult!.criteria[0]?.label);
+
+        // If approve won the lock first, raceUpdateResult MUST be null
+        if (approvedResult!.criteria[0]?.label === 'Verified TypeScript Mastery') {
+          expect(raceUpdateResult).toBeNull();
+        }
+
+        // 3. Any subsequent updateDraft on an APPROVED scorecard is strictly rejected (returns null)
+        const postApprovalEdit = await repository.updateDraft(
+          fixture.principal,
+          fixture.requisitionId,
+          draft.id,
+          {
+            criteria: [
+              {
+                id: criterionId,
+                label: 'Illegal Post-Approval Edit',
+                description: 'Must be blocked',
+                category: 'SKILL',
+                requirementType: 'MUST_HAVE',
+                weight: 100,
+                displayOrder: 0,
+                active: true,
+              },
+            ],
+          },
+        );
+        expect(postApprovalEdit).toBeNull();
+
+        const afterRejectedEdit = await repository.find(
+          fixture.organizationId,
+          fixture.recruiterId,
+          fixture.requisitionId,
+          draft.id,
+        );
+        expect(afterRejectedEdit?.criteria[0]?.label).toBe(approvedResult!.criteria[0]?.label);
+      } finally {
+        await fixture.cleanup(pgClient);
+      }
+    }, 15_000);
+  });
 });

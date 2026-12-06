@@ -764,6 +764,11 @@ export class PostgresEmailOutboxStore implements EmailOutboxStore {
     const leaseFilter = leaseToken
       ? Prisma.sql`AND lease_token = ${leaseToken}::uuid`
       : Prisma.empty;
+    const sanitizedError = error
+      .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[redacted-email]')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 500);
 
     await this.database.$executeRaw(Prisma.sql`
       UPDATE "email_outbox"
@@ -772,11 +777,35 @@ export class PostgresEmailOutboxStore implements EmailOutboxStore {
             WHEN attempts >= max_attempts THEN 'FAILED'::"EmailDeliveryStatus"
             ELSE 'PENDING'::"EmailDeliveryStatus"
           END,
-          last_error = ${error},
+          last_error = ${sanitizedError},
           last_error_code = CASE
             WHEN ${isPermanentFailure}::boolean THEN 'PERMANENT_REJECTION'
             WHEN attempts >= max_attempts THEN 'MAX_ATTEMPTS_EXHAUSTED'
             ELSE 'TRANSIENT_FAILURE'
+          END,
+          encrypted_payload = CASE
+            WHEN ${isPermanentFailure}::boolean THEN NULL
+            ELSE encrypted_payload
+          END,
+          key_id = CASE
+            WHEN ${isPermanentFailure}::boolean THEN NULL
+            ELSE key_id
+          END,
+          recipient_email = CASE
+            WHEN ${isPermanentFailure}::boolean THEN NULL
+            ELSE recipient_email
+          END,
+          subject = CASE
+            WHEN ${isPermanentFailure}::boolean THEN NULL
+            ELSE subject
+          END,
+          html = CASE
+            WHEN ${isPermanentFailure}::boolean THEN NULL
+            ELSE html
+          END,
+          text = CASE
+            WHEN ${isPermanentFailure}::boolean THEN NULL
+            ELSE text
           END,
           lease_token = NULL,
           lease_expires_at = NULL,

@@ -122,6 +122,8 @@ export function useCandidateDetail(
 
   const mountedRef = useRef(true);
   const fetchVersionRef = useRef(0);
+  const fileVersionRef = useRef(0);
+  const timelineVersionRef = useRef(0);
   const blobUrlRef = useRef<string | null>(null);
 
   const revokeBlobUrl = useCallback(() => {
@@ -150,7 +152,11 @@ export function useCandidateDetail(
 
         revokeBlobUrl();
         setFileBlobUrl(null);
+        setFileMimeType(null);
+        setFileName(null);
+        setFileError(null);
         setFileStatus('idle');
+        setTimeline(null);
         setDetailState({
           status: 'idle',
           error: null,
@@ -163,6 +169,17 @@ export function useCandidateDetail(
         });
         return;
       }
+
+      // Reset prior candidate's file preview & timeline asynchronously before fetching next candidate
+      await Promise.resolve();
+      if (!mountedRef.current || fetchVersionRef.current !== version) return;
+      revokeBlobUrl();
+      setFileBlobUrl(null);
+      setFileMimeType(null);
+      setFileName(null);
+      setFileError(null);
+      setFileStatus('idle');
+      setTimeline(null);
 
       try {
         const detail = await getCandidateDetail(trimmedReqId, trimmedCandId);
@@ -231,13 +248,18 @@ export function useCandidateDetail(
   useEffect(() => {
     mountedRef.current = true;
     const version = ++fetchVersionRef.current;
+    fileVersionRef.current += 1;
+    timelineVersionRef.current += 1;
+    revokeBlobUrl();
     void executeFetch(version);
 
     return () => {
       mountedRef.current = false;
       fetchVersionRef.current += 1;
+      fileVersionRef.current += 1;
+      timelineVersionRef.current += 1;
     };
-  }, [executeFetch]);
+  }, [executeFetch, revokeBlobUrl]);
 
   const reload = useCallback(async () => {
     const version = ++fetchVersionRef.current;
@@ -274,6 +296,7 @@ export function useCandidateDetail(
     const activeCand = detailState.candidate;
     if (!activeCand || !activeCand.resume.id) return;
 
+    const version = ++fileVersionRef.current;
     setFileStatus('loading');
     setFileError(null);
 
@@ -283,6 +306,10 @@ export function useCandidateDetail(
         activeCand.resume.id,
         activeCand.resume.fileName,
       );
+
+      if (!mountedRef.current || fileVersionRef.current !== version) {
+        return;
+      }
 
       // Revoke previous blob URL if any
       revokeBlobUrl();
@@ -299,6 +326,9 @@ export function useCandidateDetail(
         hasInspectedOriginal: true,
       }));
     } catch (err: unknown) {
+      if (!mountedRef.current || fileVersionRef.current !== version) {
+        return;
+      }
       setFileStatus('error');
       setFileError(
         resolveCandidateErrorMessage(
@@ -314,19 +344,20 @@ export function useCandidateDetail(
     const trimmedReqId = requisitionId.trim();
     if (!trimmedCandId || !trimmedReqId) return;
 
+    const version = ++timelineVersionRef.current;
     setIsTimelineLoading(true);
     try {
       const data = await getCandidateTimeline(trimmedReqId, trimmedCandId, {
         limit: 50,
         offset: 0,
       });
-      if (mountedRef.current) {
+      if (mountedRef.current && timelineVersionRef.current === version) {
         setTimeline(data);
       }
     } catch {
       // Timeline is secondary; do not block primary view
     } finally {
-      if (mountedRef.current) {
+      if (mountedRef.current && timelineVersionRef.current === version) {
         setIsTimelineLoading(false);
       }
     }

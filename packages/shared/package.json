@@ -9,6 +9,14 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./email-crypto": {
+      "types": "./dist/email-crypto.d.ts",
+      "import": "./dist/email-crypto.js"
+    },
+    "./smtp-client": {
+      "types": "./dist/smtp-client.d.ts",
+      "import": "./dist/smtp-client.js"
     }
   },
   "scripts": {

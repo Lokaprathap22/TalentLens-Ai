@@ -8,6 +8,7 @@ export interface SmtpConfig {
   pass?: string | undefined;
   fromAddress: string;
   secure?: boolean | undefined;
+  requireTls?: boolean | undefined;
   timeoutMs?: number | undefined;
 }
 
@@ -104,6 +105,7 @@ export class SmtpEmailProvider implements EmailProvider {
         host: config.host,
         port: config.port,
         secure: config.secure,
+        requireTls: config.requireTls,
         auth: config.user && config.pass ? { user: config.user, pass: config.pass } : undefined,
         connectionTimeoutMs: config.timeoutMs,
         socketTimeoutMs: config.timeoutMs,

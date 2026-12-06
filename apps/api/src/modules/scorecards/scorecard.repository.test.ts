@@ -408,9 +408,7 @@ describe('scorecard repository — queries and transactions', () => {
         findFirst: vi.fn(async () => ({ id: 'scorecard-a', weightsJson: {} })),
       },
       scorecardCriterion: {
-        findMany: vi.fn(async () => [
-          { id: 'criterion-a', key: 'skill-1', ruleJson: {} },
-        ]),
+        findMany: vi.fn(async () => [{ id: 'criterion-a', key: 'skill-1', ruleJson: {} }]),
         updateMany: vi.fn(async () => {
           throw p2002Error;
         }),
@@ -830,5 +828,61 @@ describe('scorecard repository — approve lifecycle', () => {
     });
     expect(result?.status).toBe('DRAFT');
     expect(result?.approvedById).toBeNull();
+  });
+
+  it('acquires tenant-scoped requisition lock and rolls back updateDraft if status changed from DRAFT concurrently', async () => {
+    const queryRaw = vi.fn(async () => [{ id: 'requisition-a' }]);
+    const updateManyVersion = vi.fn(async () => ({ count: 0 }));
+    const auditCreate = vi.fn(async () => undefined);
+
+    const transaction = {
+      $queryRaw: queryRaw,
+      scorecardVersion: {
+        findFirst: vi.fn().mockResolvedValueOnce({ id: 'scorecard-a', weightsJson: {} }),
+        updateMany: updateManyVersion,
+      },
+      scorecardCriterion: {
+        findMany: vi.fn(async () => [
+          { id: 'criterion-a', key: 'skill-1', ruleJson: { description: 'old' } },
+        ]),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+        create: vi.fn(),
+      },
+      auditLog: { create: auditCreate },
+    };
+
+    const database = {
+      $transaction: vi.fn(async (cb: (tx: typeof transaction) => Promise<unknown>) =>
+        cb(transaction),
+      ),
+    } as unknown as PrismaClient;
+
+    const repository = createScorecardRepository(database);
+    const result = await repository.updateDraft(principal, 'requisition-a', 'scorecard-a', {
+      criteria: [
+        {
+          id: 'criterion-a',
+          label: 'Concurrent Mutated Label',
+          description: 'should rollback',
+          category: 'SKILL',
+          requirementType: 'MUST_HAVE',
+          weight: 100,
+          displayOrder: 0,
+          active: true,
+        },
+      ],
+    });
+
+    expect(result).toBeNull();
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect(updateManyVersion).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: 'scorecard-a',
+          status: 'DRAFT',
+        }),
+      }),
+    );
+    expect(auditCreate).not.toHaveBeenCalled();
   });
 });

@@ -12,9 +12,9 @@ const e2eMarker = process.env.TALENTLENS_E2E_ENV?.trim();
 if (e2eMarker === 'local-isolated') {
   // Populate only missing defaults aligned with docker-compose.prod-test.yml;
   // never overwrite caller-supplied variables so invalid/production overrides are caught.
+  const defaultPgPort = process.env.TALENTLENS_E2E_PG_PORT?.trim() || '5433';
   process.env.NODE_ENV ??= 'test';
-  process.env.DATABASE_URL ??=
-    'postgresql://talentlens:talentlens_local_only@127.0.0.1:5433/talentlens_scorecard_test';
+  process.env.DATABASE_URL ??= `postgresql://talentlens:talentlens_local_only@127.0.0.1:${defaultPgPort}/talentlens_scorecard_test`;
   process.env.STORAGE_DRIVER ??= 's3';
   process.env.S3_BUCKET ??= 'talentlens-test-resumes';
   process.env.S3_ENDPOINT ??= 'http://127.0.0.1:9090';

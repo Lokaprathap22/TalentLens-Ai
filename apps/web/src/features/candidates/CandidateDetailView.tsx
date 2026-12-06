@@ -28,11 +28,7 @@ import { Tab, TabList, TabPanel, Tabs } from '../../components/ui/tabs.js';
 import { ConsentInvitationModal } from '../consent/ConsentInvitationModal.js';
 import { InterviewDeclineModal } from './InterviewDeclineModal.js';
 import { InterviewProposalModal } from './InterviewProposalModal.js';
-import {
-  getConsentDisplayState,
-  getReviewStatusLabel,
-  getReviewStatusTone,
-} from './types.js';
+import { getConsentDisplayState, getReviewStatusLabel, getReviewStatusTone } from './types.js';
 import type { ReviewDecision } from './types.js';
 import { useCandidateDetail } from './use-candidate-detail.js';
 
@@ -142,13 +138,29 @@ function formatInterviewWindow(startIso: string, endIso: string, timezone: strin
   try {
     const s = new Date(startIso);
     const e = new Date(endIso);
+    let tzOption: { timeZone?: string } = {};
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: timezone });
+      tzOption = { timeZone: timezone };
+    } catch {
+      tzOption = {};
+    }
     const dateStr = s.toLocaleDateString('en-US', {
       month: 'short',
       day: 'numeric',
       year: 'numeric',
+      ...tzOption,
     });
-    const startTimeStr = s.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-    const endTimeStr = e.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    const startTimeStr = s.toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      ...tzOption,
+    });
+    const endTimeStr = e.toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      ...tzOption,
+    });
     return `${dateStr}, ${startTimeStr} – ${endTimeStr} (${timezone})`;
   } catch {
     return `${startIso} (${timezone})`;
@@ -920,9 +932,13 @@ export function CandidateDetailView({
                                   disabled={isInterviewLoading}
                                   onClick={async () => {
                                     setInterviewSuccessMessage(null);
-                                    await acceptInterview(iv.id);
-                                    setInterviewSuccessMessage('Interview proposal accepted.');
-                                    setTimeout(() => setInterviewSuccessMessage(null), 4000);
+                                    try {
+                                      await acceptInterview(iv.id);
+                                      setInterviewSuccessMessage('Interview proposal accepted.');
+                                      setTimeout(() => setInterviewSuccessMessage(null), 4000);
+                                    } catch {
+                                      // error surfaced via interviewError state
+                                    }
                                   }}
                                 >
                                   <Check className="h-3 w-3 mr-1" />
@@ -966,9 +982,13 @@ export function CandidateDetailView({
                                 disabled={isInterviewLoading}
                                 onClick={async () => {
                                   setInterviewSuccessMessage(null);
-                                  await completeInterviewAction(iv.id);
-                                  setInterviewSuccessMessage('Interview marked as completed.');
-                                  setTimeout(() => setInterviewSuccessMessage(null), 4000);
+                                  try {
+                                    await completeInterviewAction(iv.id);
+                                    setInterviewSuccessMessage('Interview marked as completed.');
+                                    setTimeout(() => setInterviewSuccessMessage(null), 4000);
+                                  } catch {
+                                    // error surfaced via interviewError state
+                                  }
                                 }}
                               >
                                 <CheckCircle2 className="h-3 w-3 mr-1 text-emerald-400" />

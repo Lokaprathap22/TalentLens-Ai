@@ -18,7 +18,7 @@ COPY apps/web ./apps/web/
 RUN npm run build --workspace @talentlens/web
 
 # Stage 2: High-performance, unprivileged non-root static server
-FROM nginxinc/nginx-unprivileged:alpine AS runner
+FROM nginxinc/nginx-unprivileged:1.27-alpine AS runner
 
 COPY --from=builder /app/apps/web/dist /usr/share/nginx/html
 COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf

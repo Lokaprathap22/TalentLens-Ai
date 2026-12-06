@@ -195,7 +195,7 @@ export function createRequisitionRepository(
       ): Promise<RequisitionTransitionResult> => {
         if (typeof tx.$queryRaw === 'function') {
           await tx.$queryRaw(
-            Prisma.sql`SELECT id FROM "requisitions" WHERE id = CAST(${requisitionId} AS uuid) FOR UPDATE`,
+            Prisma.sql`SELECT id FROM "requisitions" WHERE id = CAST(${requisitionId} AS uuid) AND organization_id = CAST(${principal.organizationId} AS uuid) AND assigned_recruiter_id = CAST(${principal.userId} AS uuid) FOR UPDATE`,
           );
         }
 

@@ -127,6 +127,7 @@ export function createAuthRouter(dependencies: AuthRouterDependencies): Router {
 
   router.post(
     '/password/change',
+    loginRateLimiter,
     requireSession,
     sameOrigin,
     express.json({ limit: '20kb', type: 'application/json' }),

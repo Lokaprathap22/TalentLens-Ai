@@ -8,6 +8,8 @@ dotenv.config({ path: path.resolve(repositoryRoot, '.env'), override: false });
 dotenv.config({ override: false });
 import { WorkerJobProcessor } from './processor.js';
 import { WorkerEmailDispatcher } from './email-dispatcher.js';
+import { WorkerDeletionReconciler } from './deletion-reconciler.js';
+import { WorkerLifecycleController } from './lifecycle.js';
 import {
   clearWorkerReadinessState,
   getWorkerReadinessFilePath,
@@ -21,9 +23,9 @@ import {
 
 const readinessFilePath = getWorkerReadinessFilePath(process.env);
 const startedAt = new Date().toISOString();
-let running = true;
-let pollTimer: NodeJS.Timeout | null = null;
 let heartbeatRefresher: WorkerHeartbeatRefresherHandle | null = null;
+let lifecycleController: WorkerLifecycleController | null = null;
+let shutdownRequested = false;
 let pollCount = 0;
 
 let currentState: WorkerReadinessState = {
@@ -39,6 +41,9 @@ let currentState: WorkerReadinessState = {
 };
 
 function persistState(partial: Partial<WorkerReadinessState>): void {
+  if (shutdownRequested && partial.status !== 'shutting_down') {
+    return;
+  }
   currentState = {
     ...currentState,
     ...partial,
@@ -57,6 +62,10 @@ async function main(): Promise<void> {
     },
   });
 
+  if (shutdownRequested) {
+    return;
+  }
+
   persistState({
     status: 'starting',
     emailCryptoInitialized: verified.emailCryptoInitialized,
@@ -68,56 +77,37 @@ async function main(): Promise<void> {
 
   const processor = new WorkerJobProcessor();
   const emailDispatcher = new WorkerEmailDispatcher();
+  const deletionReconciler = new WorkerDeletionReconciler();
 
-  heartbeatRefresher = startWorkerHeartbeatRefresher({
-    filePath: readinessFilePath,
-    getState: () => currentState,
-    isActive: () => running,
-    onStateUpdated: (nextState) => {
-      currentState = nextState;
+  const parsedGraceMs = Number(process.env['WORKER_SHUTDOWN_GRACE_MS']);
+  const shutdownGraceMs =
+    Number.isFinite(parsedGraceMs) && parsedGraceMs > 0 ? parsedGraceMs : 25_000;
+
+  const controller = new WorkerLifecycleController({
+    processNextJob: () => processor.processNextJob(),
+    processNextEmail: () => emailDispatcher.processNextEmail(),
+    processNextDeletion: () => deletionReconciler.processNextDeletion(),
+    pollIntervalMs: 2000,
+    shutdownGraceMs,
+    onWorkCompleted: () => {
+      pollCount += 1;
+      persistState({
+        status: 'ready',
+        pollCount,
+        databaseConnected: true,
+        fatalError: null,
+      });
     },
-  });
-
-  while (running) {
-    try {
-      let processed = true;
-      while (processed && running) {
-        processed = await processor.processNextJob();
-        if (processed && running) {
-          pollCount += 1;
-          persistState({
-            status: 'ready',
-            pollCount,
-            databaseConnected: true,
-            fatalError: null,
-          });
-        }
-      }
-
-      let emailProcessed = true;
-      while (emailProcessed && running) {
-        emailProcessed = await emailDispatcher.processNextEmail();
-        if (emailProcessed && running) {
-          pollCount += 1;
-          persistState({
-            status: 'ready',
-            pollCount,
-            databaseConnected: true,
-            fatalError: null,
-          });
-        }
-      }
-
-      if (running) {
-        pollCount += 1;
-        persistState({
-          status: 'ready',
-          pollCount,
-          databaseConnected: true,
-          fatalError: null,
-        });
-      }
-    } catch (err) {
+    onPollCycleCompleted: () => {
+      pollCount += 1;
+      persistState({
+        status: 'ready',
+        pollCount,
+        databaseConnected: true,
+        fatalError: null,
+      });
+    },
+    onError: (err) => {
       const safeMessage = sanitizeWorkerErrorMessage(err);
       console.error('Worker loop encountered an error:', safeMessage);
       persistState({
@@ -125,14 +115,37 @@ async function main(): Promise<void> {
         databaseConnected: false,
         fatalError: safeMessage,
       });
-    }
+    },
+    stopHeartbeat: () => {
+      heartbeatRefresher?.stop();
+      heartbeatRefresher = null;
+    },
+    onShuttingDown: (signal) => {
+      console.log(`Received ${signal}; draining in-flight worker work before shutdown...`);
+      persistState({ status: 'shutting_down' });
+    },
+    onShutdownDrainTimeout: (signal) => {
+      console.warn(
+        `Worker graceful drain timed out after ${signal}; exiting so active leases expire safely.`,
+      );
+    },
+    clearReadiness: () => {
+      clearWorkerReadinessState(readinessFilePath);
+    },
+    disconnectDatabase: () => disconnectDatabase(),
+  });
+  lifecycleController = controller;
 
-    if (running) {
-      await new Promise((resolve) => {
-        pollTimer = setTimeout(resolve, 2000);
-      });
-    }
-  }
+  heartbeatRefresher = startWorkerHeartbeatRefresher({
+    filePath: readinessFilePath,
+    getState: () => currentState,
+    isActive: () => controller.isRunning(),
+    onStateUpdated: (nextState) => {
+      currentState = nextState;
+    },
+  });
+
+  await controller.start();
 }
 
 void main().catch(async (err) => {
@@ -150,16 +163,17 @@ void main().catch(async (err) => {
 });
 
 async function shutdown(signal: string): Promise<void> {
-  if (!running) return;
-  running = false;
-  if (pollTimer) clearTimeout(pollTimer);
+  shutdownRequested = true;
+  if (lifecycleController) {
+    const { drained } = await lifecycleController.shutdown(signal);
+    process.exit(drained ? 0 : 1);
+  }
   heartbeatRefresher?.stop();
   heartbeatRefresher = null;
-
   console.log(`Received ${signal}; shutting down worker gracefully...`);
   persistState({ status: 'shutting_down' });
   clearWorkerReadinessState(readinessFilePath);
-  await disconnectDatabase();
+  await disconnectDatabase().catch(() => undefined);
   process.exit(0);
 }
 

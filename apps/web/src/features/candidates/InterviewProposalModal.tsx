@@ -4,6 +4,7 @@ import type { FormEvent } from 'react';
 
 import { Dialog } from '../../components/ui/dialog.js';
 import { Button } from '../../components/ui/button.js';
+import { zonedDateTimeLocalToIso } from '../../lib/timezone.js';
 
 export interface InterviewProposalModalProps {
   open: boolean;
@@ -89,7 +90,8 @@ export function InterviewProposalModal({
       return;
     }
 
-    const startDate = new Date(datetimeLocal);
+    const startIso = zonedDateTimeLocalToIso(datetimeLocal, timezone);
+    const startDate = startIso ? new Date(startIso) : new Date(NaN);
     if (isNaN(startDate.getTime())) {
       setValidationError('Invalid date and time selected.');
       return;

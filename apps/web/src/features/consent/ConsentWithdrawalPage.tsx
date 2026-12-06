@@ -48,14 +48,16 @@ function formatDate(iso: string | null | undefined): string {
 export function ConsentWithdrawalPage(): React.JSX.Element {
   const [token, setToken] = useState<string | null>(() => {
     if (typeof window !== 'undefined') {
-      const extracted = extractTokenFromHash(window.location.hash);
-      if (extracted) {
-        sanitizeUrlToken();
-      }
-      return extracted;
+      return extractTokenFromHash(window.location.hash);
     }
     return null;
   });
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && (window.location.hash || window.location.search)) {
+      sanitizeUrlToken();
+    }
+  }, []);
 
   // Request flow state
   const [email, setEmail] = useState('');

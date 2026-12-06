@@ -240,6 +240,18 @@ maybeDescribe('assessment repository & service — live postgresql integration t
       },
     });
 
+    await client.processingJob.create({
+      data: {
+        batchId,
+        organizationId: orgId,
+        resumeDocumentId: resumeDocId,
+        jobType: 'EXTRACT_TEXT',
+        status: 'SUCCEEDED',
+        attempts: 1,
+        finishedAt: new Date(),
+      },
+    });
+
     const resumeSampleText =
       'Candidate Jane Doe. 9 years of professional TypeScript, Node.js, and PostgreSQL database performance engineering experience.';
 
@@ -279,6 +291,7 @@ maybeDescribe('assessment repository & service — live postgresql integration t
 
     return {
       orgId,
+      clientId,
       recruiterUserId,
       otherUserId,
       candidateId,
@@ -1095,6 +1108,142 @@ maybeDescribe('assessment repository & service — live postgresql integration t
           where: { candidateId: fx.candidateId, action: 'ASSESSMENT_COMPLETED' },
         }),
       ).toBe(1);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it('rejects cross-requisition resume attachment and DELETION_PENDING candidates in findAuthorizedContext and deduplicates concurrent enqueueAssessmentJob', async () => {
+    const fx = await createFixture();
+    const principal = {
+      sessionId: randomUUID(),
+      userId: fx.recruiterUserId,
+      organizationId: fx.orgId,
+      email: 'recruiter@example.com',
+      role: 'RECRUITER' as const,
+      expiresAt: new Date(Date.now() + 3600_000),
+    };
+
+    try {
+      // 1. Create a second requisition assigned to the SAME recruiter with an approved scorecard and active consent,
+      //    but WITHOUT uploading fx.resumeDocId to it.
+      const secondReqId = randomUUID();
+      await client.requisition.create({
+        data: {
+          id: secondReqId,
+          organizationId: fx.orgId,
+          clientId: fx.clientId,
+          title: 'Second Requisition',
+          jdText: 'TypeScript',
+          status: 'OPEN',
+          createdById: fx.recruiterUserId,
+          assignedRecruiterId: fx.recruiterUserId,
+        },
+      });
+      await client.scorecardVersion.create({
+        data: {
+          requisitionId: secondReqId,
+          organizationId: fx.orgId,
+          version: 1,
+          status: 'APPROVED',
+          approvedAt: new Date(),
+          approvedById: fx.recruiterUserId,
+          weightsJson: { ts: 1.0 },
+          criteria: {
+            create: [
+              {
+                key: 'ts',
+                label: 'TS',
+                category: 'EXPERIENCE',
+                requirementType: 'MUST_HAVE',
+                weight: new Prisma.Decimal(1.0),
+                ruleJson: {},
+                active: true,
+                displayOrder: 1,
+              },
+            ],
+          },
+        },
+      });
+      await client.candidateConsent.create({
+        data: {
+          organizationId: fx.orgId,
+          candidateId: fx.candidateId,
+          requisitionId: secondReqId,
+          purpose: 'HIRING_USE',
+          status: 'ACTIVE',
+          policyVersion: '2026-11-v1',
+          noticeTextHash: 'sha256-second-req',
+          captureMethod: 'RECRUITER_RECORDED',
+          capturedAt: new Date(),
+        },
+      });
+
+      // Cross-requisition attachment must fail closed
+      const crossReqContext = await repository.findAuthorizedContext(
+        principal,
+        secondReqId,
+        fx.resumeDocId,
+      );
+      expect(crossReqContext).toBeNull();
+
+      // 2. Concurrent enqueueAssessmentJob for the legitimate requisition deduplicates to a single active job
+      const [r1, r2, r3] = await Promise.all([
+        repository.enqueueAssessmentJob(
+          principal,
+          fx.requisitionId,
+          fx.candidateId,
+          fx.resumeDocId,
+        ),
+        repository.enqueueAssessmentJob(
+          principal,
+          fx.requisitionId,
+          fx.candidateId,
+          fx.resumeDocId,
+        ),
+        repository.enqueueAssessmentJob(
+          principal,
+          fx.requisitionId,
+          fx.candidateId,
+          fx.resumeDocId,
+        ),
+      ]);
+      expect(new Set([r1.jobId, r2.jobId, r3.jobId]).size).toBe(1);
+      const assessJobs = await client.processingJob.count({
+        where: {
+          organizationId: fx.orgId,
+          resumeDocumentId: fx.resumeDocId,
+          jobType: 'ASSESS_CANDIDATE',
+        },
+      });
+      expect(assessJobs).toBe(1);
+
+      // 3. Candidate transitions to DELETION_PENDING -> findAuthorizedContext and enqueueAssessmentJob both fail closed
+      await client.candidate.update({
+        where: { id: fx.candidateId },
+        data: { recordStatus: 'DELETION_PENDING' },
+      });
+
+      expect(
+        await repository.findAuthorizedContext(principal, fx.requisitionId, fx.resumeDocId),
+      ).toBeNull();
+
+      await expect(
+        repository.enqueueAssessmentJob(
+          principal,
+          fx.requisitionId,
+          fx.candidateId,
+          fx.resumeDocId,
+        ),
+      ).rejects.toThrow('CANDIDATE_DELETION_PENDING');
+
+      // Clean up extra requisition created in test
+      await client.candidateConsent.deleteMany({ where: { requisitionId: secondReqId } });
+      await client.scorecardCriterion.deleteMany({
+        where: { scorecardVersion: { requisitionId: secondReqId } },
+      });
+      await client.scorecardVersion.deleteMany({ where: { requisitionId: secondReqId } });
+      await client.requisition.deleteMany({ where: { id: secondReqId } });
     } finally {
       await fx.cleanup();
     }

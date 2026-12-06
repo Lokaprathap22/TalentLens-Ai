@@ -7,11 +7,7 @@ import type {
   UserRole,
 } from './workflow.types.js';
 
-export type CandidateConsentSummaryStatus =
-  | 'ACTIVE'
-  | 'WITHDRAWN'
-  | 'EXPIRED'
-  | 'NOT_GRANTED';
+export type CandidateConsentSummaryStatus = 'ACTIVE' | 'WITHDRAWN' | 'EXPIRED' | 'NOT_GRANTED';
 
 export interface ConsentInvitationSummaryDto {
   id: string;
@@ -363,9 +359,9 @@ export interface InterviewItemDto {
   requisitionTitle: string;
   clientId: string;
   clientName: string;
-  candidateId: string;
+  candidateId?: string | undefined;
   candidateCode: string;
-  proposerUserId: string;
+  proposerUserId?: string | undefined;
   proposerRole: UserRole;
   startAt: string;
   endAt: string;

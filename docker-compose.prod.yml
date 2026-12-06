@@ -3,6 +3,20 @@ services:
     image: postgres:17-alpine
     container_name: ${COMPOSE_PROJECT_NAME:-talentlens}-postgres
     restart: unless-stopped
+    stop_grace_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    mem_limit: 1g
+    shm_size: 256m
+    pids_limit: 256
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-talentlens}
       POSTGRES_USER: ${POSTGRES_USER:-talentlens}
@@ -22,6 +36,19 @@ services:
     image: clamav/clamav:1.4
     container_name: ${COMPOSE_PROJECT_NAME:-talentlens}-clamav
     restart: unless-stopped
+    stop_grace_period: 20s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    mem_limit: 2560m
+    pids_limit: 256
     expose:
       - '3310'
     volumes:
@@ -42,6 +69,13 @@ services:
       dockerfile: apps/api/Dockerfile
     container_name: ${COMPOSE_PROJECT_NAME:-talentlens}-migration
     restart: 'no'
+    stop_grace_period: 15s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    pids_limit: 128
     command: ['node', './node_modules/prisma/build/index.js', 'migrate', 'deploy']
     environment:
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL required}
@@ -57,6 +91,13 @@ services:
       dockerfile: apps/api/Dockerfile
     container_name: ${COMPOSE_PROJECT_NAME:-talentlens}-api
     restart: unless-stopped
+    stop_grace_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 1g
+    pids_limit: 256
     # CRITICAL: API is constrained to single instance due to process-local rate limiters
     deploy:
       replicas: 1
@@ -69,7 +110,9 @@ services:
       API_PORT: 3000
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL required}
       APP_ORIGIN: ${APP_ORIGIN:?APP_ORIGIN required}
+      EMAIL_OUTBOX_ACTIVE_KEY_ID: ${EMAIL_OUTBOX_ACTIVE_KEY_ID:-v1}
       EMAIL_OUTBOX_ENCRYPTION_KEY: ${EMAIL_OUTBOX_ENCRYPTION_KEY:?EMAIL_OUTBOX_ENCRYPTION_KEY required}
+      EMAIL_OUTBOX_PREVIOUS_KEYS: ${EMAIL_OUTBOX_PREVIOUS_KEYS:-}
       EMAIL_OUTBOX_IDEMPOTENCY_SECRET: ${EMAIL_OUTBOX_IDEMPOTENCY_SECRET:?EMAIL_OUTBOX_IDEMPOTENCY_SECRET required}
       STORAGE_DRIVER: ${STORAGE_DRIVER:-s3}
       ALLOW_LOCAL_STORAGE_IN_PRODUCTION: 'false'
@@ -87,6 +130,8 @@ services:
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_REQUIRE_TLS: ${SMTP_REQUIRE_TLS:-true}
       EMAIL_FROM: ${EMAIL_FROM:-no-reply@talentlens.ai}
       AI_PROVIDER_ORDER: ${AI_PROVIDER_ORDER:-gemini,groq}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
@@ -130,10 +175,20 @@ services:
       dockerfile: apps/worker/Dockerfile
     container_name: ${COMPOSE_PROJECT_NAME:-talentlens}-worker
     restart: unless-stopped
+    stop_grace_period: 35s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 2g
+    pids_limit: 256
     environment:
       NODE_ENV: production
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL required}
+      WORKER_SHUTDOWN_GRACE_MS: ${WORKER_SHUTDOWN_GRACE_MS:-25000}
+      EMAIL_OUTBOX_ACTIVE_KEY_ID: ${EMAIL_OUTBOX_ACTIVE_KEY_ID:-v1}
       EMAIL_OUTBOX_ENCRYPTION_KEY: ${EMAIL_OUTBOX_ENCRYPTION_KEY:?EMAIL_OUTBOX_ENCRYPTION_KEY required}
+      EMAIL_OUTBOX_PREVIOUS_KEYS: ${EMAIL_OUTBOX_PREVIOUS_KEYS:-}
       EMAIL_OUTBOX_IDEMPOTENCY_SECRET: ${EMAIL_OUTBOX_IDEMPOTENCY_SECRET:?EMAIL_OUTBOX_IDEMPOTENCY_SECRET required}
       STORAGE_DRIVER: ${STORAGE_DRIVER:-s3}
       ALLOW_LOCAL_STORAGE_IN_PRODUCTION: 'false'
@@ -147,6 +202,8 @@ services:
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_REQUIRE_TLS: ${SMTP_REQUIRE_TLS:-true}
       EMAIL_FROM: ${EMAIL_FROM:-no-reply@talentlens.ai}
       AI_PROVIDER_ORDER: ${AI_PROVIDER_ORDER:-gemini,groq}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
@@ -178,6 +235,13 @@ services:
       dockerfile: apps/web/Dockerfile
     container_name: ${COMPOSE_PROJECT_NAME:-talentlens}-web
     restart: unless-stopped
+    stop_grace_period: 15s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 256m
+    pids_limit: 128
     ports:
       - '127.0.0.1:${WEB_PORT:-8080}:8080'
     depends_on:

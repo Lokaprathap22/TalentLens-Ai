@@ -117,7 +117,13 @@ describe('consent service unit tests', () => {
   });
 
   it('performs non-consumptive notice inspection without consuming token and reports approval state based on version and hash', async () => {
-    const validHash = 'a'.repeat(64);
+    const generated = generateConsentNotice({
+      organizationName: 'Global Tech Corp',
+      requisitionTitle: 'Principal Software Engineer',
+      clientName: 'Big Enterprise',
+      candidateCode: 'CAN-12345678',
+    });
+    const validHash = generated.noticeTextHash;
     const mockRepo: Partial<ConsentRepository> = {
       findPendingNoticeByTokenHash: vi.fn().mockResolvedValue({
         invitationId: 'inv-1',
@@ -179,11 +185,15 @@ describe('consent service unit tests', () => {
   });
 
   it('fails closed: rejects acceptance with ConsentPolicyUnapprovedError when policy is not formally approved', async () => {
+    const generated = generateConsentNotice({
+      organizationName: 'Global Tech Corp',
+      requisitionTitle: 'Engineer',
+    });
     const mockRepo: Partial<ConsentRepository> = {
       findPendingNoticeByTokenHash: vi.fn().mockResolvedValue({
         invitationId: 'inv-1',
         policyVersion: CURRENT_CONSENT_POLICY_VERSION,
-        noticeTextHash: 'a'.repeat(64),
+        noticeTextHash: generated.noticeTextHash,
         organizationName: 'Global Tech Corp',
         requisitionTitle: 'Engineer',
       }),
@@ -205,13 +215,17 @@ describe('consent service unit tests', () => {
 
   it('fails closed: rejects acceptance when policy text has changed even if version string matches', async () => {
     const approvedHash = 'a'.repeat(64);
-    const changedNoticeHash = 'b'.repeat(64);
+    const generated = generateConsentNotice({
+      organizationName: 'Global Tech Corp',
+      requisitionTitle: 'Engineer',
+    });
+    const changedNoticeHash = generated.noticeTextHash;
 
     const mockRepo: Partial<ConsentRepository> = {
       findPendingNoticeByTokenHash: vi.fn().mockResolvedValue({
         invitationId: 'inv-1',
         policyVersion: CURRENT_CONSENT_POLICY_VERSION,
-        noticeTextHash: changedNoticeHash, // Modified notice text!
+        noticeTextHash: changedNoticeHash, // Valid text integrity, but hash does not match approved policy
         organizationName: 'Global Tech Corp',
         requisitionTitle: 'Engineer',
       }),
@@ -230,8 +244,39 @@ describe('consent service unit tests', () => {
     expect(mockRepo.acceptInvitation).not.toHaveBeenCalled();
   });
 
+  it('fails closed: rejects inspectNotice and acceptConsent with NOTICE_INTEGRITY_COMPROMISED when noticeText is null and hash mismatches', async () => {
+    const tamperedHash = 'f'.repeat(64);
+    const mockRepo: Partial<ConsentRepository> = {
+      findPendingNoticeByTokenHash: vi.fn().mockResolvedValue({
+        invitationId: 'inv-tampered',
+        policyVersion: CURRENT_CONSENT_POLICY_VERSION,
+        noticeText: null,
+        noticeTextHash: tamperedHash,
+        organizationName: 'Global Tech Corp',
+        requisitionTitle: 'Engineer',
+      }),
+      acceptInvitation: vi.fn(),
+    };
+
+    const service = createConsentService({
+      repository: mockRepo as ConsentRepository,
+      emailDeliveryService: new InMemoryEmailDeliveryService(),
+      approvedPolicies: [{ version: CURRENT_CONSENT_POLICY_VERSION, noticeTextHash: tamperedHash }],
+    });
+
+    await expect(service.inspectNotice('valid-raw-token-123')).rejects.toThrow(ConsentError);
+    await expect(service.acceptConsent('valid-raw-token-123', 'John Doe')).rejects.toThrow(
+      ConsentError,
+    );
+    expect(mockRepo.acceptInvitation).not.toHaveBeenCalled();
+  });
+
   it('accepts consent when both policy version AND exact notice text hash match approved pair', async () => {
-    const validHash = 'a'.repeat(64);
+    const generated = generateConsentNotice({
+      organizationName: 'Global Tech Corp',
+      requisitionTitle: 'Engineer',
+    });
+    const validHash = generated.noticeTextHash;
     const mockRepo: Partial<ConsentRepository> = {
       findPendingNoticeByTokenHash: vi.fn().mockResolvedValue({
         invitationId: 'inv-1',

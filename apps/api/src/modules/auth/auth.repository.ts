@@ -318,6 +318,19 @@ export function createAuthRepository(
           throw new InvalidTokenError('Invalid or expired password reset link');
         }
 
+        // 5b. Invalidate any remaining unconsumed sibling PASSWORD_RESET tokens for this user
+        await tx.userSecurityToken.updateMany({
+          where: {
+            userId: params.userId,
+            organizationId: params.organizationId,
+            type: 'PASSWORD_RESET',
+            consumedAt: null,
+          },
+          data: {
+            consumedAt: params.now,
+          },
+        });
+
         // 6. Revoke user's existing sessions as part of the same transaction
         await tx.session.updateMany({
           where: {

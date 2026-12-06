@@ -1,5 +1,6 @@
-import type { Response, Router } from 'express';
+import type { RequestHandler, Response, Router } from 'express';
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 
 import { requireCsrf } from '../../middleware/csrf.js';
@@ -55,6 +56,7 @@ export interface WorkflowRouterDependencies {
   authorizationService: Pick<AuthorizationService, 'authorizeClientMembership'>;
   applicationOrigin: string;
   isProduction: boolean;
+  inviteRateLimiter?: RequestHandler | undefined;
 }
 
 function parseUuid(value: string | string[] | undefined): string | null {
@@ -273,12 +275,23 @@ export function createWorkflowRouter(dependencies: WorkflowRouterDependencies): 
     }
   };
 
+  const inviteRateLimiter =
+    dependencies.inviteRateLimiter ??
+    rateLimit({
+      windowMs: 15 * 60 * 1000,
+      limit: 20,
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: { error: 'too_many_requests' },
+    });
+
   router.post(
     '/clients/:clientId/members',
     requireSession,
     requireRecruiter,
     sameOrigin,
     requireCsrf,
+    inviteRateLimiter,
     handleInviteMember,
   );
 
@@ -288,6 +301,7 @@ export function createWorkflowRouter(dependencies: WorkflowRouterDependencies): 
     requireRecruiter,
     sameOrigin,
     requireCsrf,
+    inviteRateLimiter,
     handleInviteMember,
   );
 

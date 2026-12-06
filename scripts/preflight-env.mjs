@@ -231,7 +231,14 @@ export function runPreflightEnv(argv = process.argv.slice(2), deps = {}) {
   if (env.DATABASE_URL && env.POSTGRES_PASSWORD) {
     try {
       const parsedDbUrl = new URL(env.DATABASE_URL);
-      dbPasswordMatches = parsedDbUrl.password === env.POSTGRES_PASSWORD;
+      let decodedPassword = parsedDbUrl.password;
+      try {
+        decodedPassword = decodeURIComponent(parsedDbUrl.password);
+      } catch {
+        // Keep raw password if not valid percent-encoding
+      }
+      dbPasswordMatches =
+        decodedPassword === env.POSTGRES_PASSWORD || parsedDbUrl.password === env.POSTGRES_PASSWORD;
     } catch {
       dbPasswordMatches = false;
     }
@@ -535,6 +542,14 @@ export function runPreflightEnv(argv = process.argv.slice(2), deps = {}) {
 
   // 6. Security Secrets & Keys
   log('\n--- 6. Cryptographic Security Secrets ---');
+  const activeKeyId = (env.EMAIL_OUTBOX_ACTIVE_KEY_ID || 'v1').trim();
+  const activeKeyIdValid = /^[a-zA-Z0-9_-]{1,32}$/.test(activeKeyId);
+  check(
+    'Security',
+    'EMAIL_OUTBOX_ACTIVE_KEY_ID',
+    activeKeyIdValid,
+    'Must match /^[a-zA-Z0-9_-]{1,32}$/ (default: v1)',
+  );
   check(
     'Security',
     'EMAIL_OUTBOX_ENCRYPTION_KEY',
@@ -543,6 +558,38 @@ export function runPreflightEnv(argv = process.argv.slice(2), deps = {}) {
     ),
     'Must be exactly 64 hex characters (32-byte AES-256 key, generate via npm run generate:secrets)',
   );
+  if (env.EMAIL_OUTBOX_PREVIOUS_KEYS?.trim()) {
+    const rawEntries = env.EMAIL_OUTBOX_PREVIOUS_KEYS.split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const seenIds = new Set();
+    let previousKeysValid = rawEntries.length > 0;
+    for (const entry of rawEntries) {
+      const idx = entry.indexOf(':');
+      if (idx <= 0) {
+        previousKeysValid = false;
+        break;
+      }
+      const kid = entry.slice(0, idx).trim();
+      const kval = entry.slice(idx + 1).trim();
+      if (
+        !/^[a-zA-Z0-9_-]{1,32}$/.test(kid) ||
+        !/^[0-9a-fA-F]{64}$/.test(kval) ||
+        kid === activeKeyId ||
+        seenIds.has(kid)
+      ) {
+        previousKeysValid = false;
+        break;
+      }
+      seenIds.add(kid);
+    }
+    check(
+      'Security',
+      'EMAIL_OUTBOX_PREVIOUS_KEYS',
+      previousKeysValid,
+      'Must be comma-separated keyId:64-hex pairs with unique keyIds distinct from EMAIL_OUTBOX_ACTIVE_KEY_ID',
+    );
+  }
   check(
     'Security',
     'EMAIL_OUTBOX_IDEMPOTENCY_SECRET',
@@ -560,6 +607,12 @@ export function runPreflightEnv(argv = process.argv.slice(2), deps = {}) {
     'SMTP_PORT',
     Boolean(env.SMTP_PORT && /^\d+$/.test(env.SMTP_PORT)),
     'SMTP_PORT must be an integer (e.g. 587)',
+  );
+  check(
+    'Email',
+    'SMTP_REQUIRE_TLS',
+    env.SMTP_REQUIRE_TLS?.trim().toLowerCase() !== 'false',
+    'SMTP_REQUIRE_TLS must not be "false" in production (TLS/STARTTLS is required)',
   );
   check(
     'Email',

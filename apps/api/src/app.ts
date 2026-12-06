@@ -176,11 +176,11 @@ export function createApp(dependencies: AppDependencies = {}): Express {
     response.status(404).json({ error: 'not_found' });
   });
 
-  // Global error handler: prevent HTML error responses and stack trace leakage
+  // Global error handler: prevent HTML error responses and stack trace leakage while logging sanitized diagnostics
   app.use(
     (
       error: unknown,
-      _request: express.Request,
+      request: express.Request,
       response: express.Response,
       _next: express.NextFunction,
     ) => {
@@ -192,6 +192,26 @@ export function createApp(dependencies: AppDependencies = {}): Express {
         response.status(400).json({ error: 'invalid_json' });
         return;
       }
+      const errName = error instanceof Error ? error.name : 'UnknownError';
+      const rawMessage = error instanceof Error ? error.message : String(error ?? 'Unknown error');
+      const safeMessage = rawMessage
+        .replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, 'postgresql://[redacted]')
+        .replace(
+          /(?:Authorization:\s*(?:Bearer\s+|Basic\s+)?[^\s'"]+|Bearer\s+[^\s'"]+|AIza[0-9A-Za-z_-]{20,}|gsk_[0-9A-Za-z_-]{20,})/gi,
+          '[redacted]',
+        )
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 300);
+      console.error(
+        JSON.stringify({
+          msg: 'Unhandled Express route error',
+          method: request.method,
+          path: request.path,
+          errorName: errName,
+          errorMessage: safeMessage,
+        }),
+      );
       response.status(500).json({ error: 'internal_error' });
     },
   );

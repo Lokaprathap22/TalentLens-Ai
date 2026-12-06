@@ -243,8 +243,8 @@ fi
 # 2. Build Production Application Containers
 # ------------------------------------------------------------------------------
 CURRENT_STAGE="build"
-log_info "Building production application container images (web, api, worker)..."
-if ! "${COMPOSE_CMD[@]}" build web api worker; then
+log_info "Building production application and migration container images (migration, web, api, worker)..."
+if ! "${COMPOSE_CMD[@]}" build migration web api worker; then
     fail_deploy "docker-build" "Failed to build one or more application container images."
 fi
 log_success "Container images built successfully."

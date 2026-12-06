@@ -6,7 +6,8 @@ class MockClamAvServer {
   private server: net.Server | null = null;
   public port = 0;
   public receivedData = Buffer.alloc(0);
-  public mode: 'OK' | 'FOUND' | 'ERROR' | 'MALFORMED' | 'HANG' = 'OK';
+  public mode:
+    'OK' | 'FOUND' | 'ERROR' | 'TOKEN_OK_ERROR' | 'MALFORMED' | 'HANG' | 'PREMATURE_CLOSE' = 'OK';
   public customThreatName = 'Win.Test.EICAR_HDB-1';
 
   public async start(): Promise<number> {
@@ -28,6 +29,11 @@ class MockClamAvServer {
             return;
           }
 
+          if (this.mode === 'PREMATURE_CLOSE') {
+            socket.end();
+            return;
+          }
+
           // Check for termination marker: 4 zero bytes
           if (chunk.length >= 4 && chunk.readUInt32BE(chunk.length - 4) === 0) {
             if (this.mode === 'OK') {
@@ -36,6 +42,8 @@ class MockClamAvServer {
               socket.write(`stream: ${this.customThreatName} FOUND\0`);
             } else if (this.mode === 'ERROR') {
               socket.write('stream: Scan failed ERROR\0');
+            } else if (this.mode === 'TOKEN_OK_ERROR') {
+              socket.write('stream: TOKEN ERROR\0');
             } else if (this.mode === 'MALFORMED') {
               socket.write('UNKNOWN RESPONSE WITHOUT PROTOCOL DELIMITER\0');
             }
@@ -147,6 +155,35 @@ describe('ClamAvScanner — Antivirus Daemon Protocol Tests', () => {
 
     expect(result.status).toBe('ERROR');
     expect(result.errorMessage).toBeDefined();
+  });
+
+  it('rejects error messages containing OK substring instead of classifying them as CLEAN', async () => {
+    server.mode = 'TOKEN_OK_ERROR';
+    const scanner = new ClamAvScanner({
+      host: '127.0.0.1',
+      port: server.port,
+    });
+
+    const result = await scanner.scan(Buffer.from('%PDF-1.4 test'), 'token-ok-error.pdf');
+
+    expect(result.status).toBe('ERROR');
+    expect(result.errorMessage).toContain('TOKEN ERROR');
+  });
+
+  it('resolves ERROR immediately when ClamAV closes the socket prematurely without replying', async () => {
+    server.mode = 'PREMATURE_CLOSE';
+    const scanner = new ClamAvScanner({
+      host: '127.0.0.1',
+      port: server.port,
+      timeoutMs: 5000,
+    });
+
+    const started = Date.now();
+    const result = await scanner.scan(Buffer.from('%PDF-1.4 test'), 'premature-close.pdf');
+
+    expect(result.status).toBe('ERROR');
+    expect(result.errorMessage).toContain('closed without response');
+    expect(Date.now() - started).toBeLessThan(2000);
   });
 });
 

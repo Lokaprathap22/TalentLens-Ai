@@ -109,6 +109,10 @@ export function sanitizeWorkerErrorMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error ?? 'Unknown worker error');
   return raw
     .replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, 'postgresql://[redacted]')
+    .replace(
+      /(?:Authorization:\s*(?:Bearer\s+|Basic\s+)?[^\s'"]+|Bearer\s+[^\s'"]+|AIza[0-9A-Za-z_-]{20,}|gsk_[0-9A-Za-z_-]{20,})/gi,
+      '[redacted]',
+    )
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 300);
@@ -258,9 +262,12 @@ export async function evaluateWorkerReadiness(
   options: EvaluateWorkerReadinessOptions,
 ): Promise<WorkerHealthResult> {
   const filePath = options.filePath ?? getWorkerReadinessFilePath(options.env);
+  const parsedMaxAge = Number(options.env?.['WORKER_HEARTBEAT_MAX_AGE_MS']);
   const maxHeartbeatAgeMs =
     options.maxHeartbeatAgeMs ??
-    (Number(options.env?.['WORKER_HEARTBEAT_MAX_AGE_MS']) || DEFAULT_WORKER_HEARTBEAT_MAX_AGE_MS);
+    (Number.isFinite(parsedMaxAge) && parsedMaxAge > 0
+      ? parsedMaxAge
+      : DEFAULT_WORKER_HEARTBEAT_MAX_AGE_MS);
   const nowMs = options.nowMs ?? Date.now();
 
   if (!fs.existsSync(filePath)) {

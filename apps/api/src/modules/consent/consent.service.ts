@@ -14,45 +14,39 @@ import {
   type ApprovedPolicy,
 } from './consent.policy.js';
 import type { ConsentRepository } from './consent.repository.js';
-import type {
-  ConsentAcceptResult,
-  ConsentDeclineResult,
-  ConsentInvitationDto,
-  ConsentNoticeDto,
-  ConsentWithdrawalConfirmResult,
-  ConsentWithdrawalRequestResult,
-  DeletionRequestDto,
-  InvitationDeliveryStatus,
-  ProcessDeletionResult,
+import {
+  CandidateAlreadyDeletedError,
+  ConsentContextNotFoundError,
+  ConsentError,
+  DeletionInProgressError,
+  DeletionStorageFailureError,
+  type CandidateDeletionConfirmResult,
+  type ConsentAcceptResult,
+  type ConsentDeclineResult,
+  type ConsentInvitationDto,
+  type ConsentNoticeDto,
+  type ConsentWithdrawalConfirmResult,
+  type ConsentWithdrawalRequestResult,
+  type DeletionRequestDto,
+  type InvitationDeliveryStatus,
+  type ProcessDeletionResult,
 } from './consent.types.js';
+export {
+  CandidateAlreadyDeletedError,
+  ConsentContextNotFoundError,
+  ConsentError,
+  DeletionInProgressError,
+  DeletionStorageFailureError,
+};
 import {
   createDocumentStorageService,
   type DocumentStorageService,
 } from '../resumes/resume.storage.js';
 
-export class ConsentError extends Error {
-  public readonly code: string;
-  public readonly statusCode: number;
-
-  constructor(message: string, code: string, statusCode = 400) {
-    super(message);
-    this.name = 'ConsentError';
-    this.code = code;
-    this.statusCode = statusCode;
-  }
-}
-
 export class ConsentRoleError extends ConsentError {
   constructor(message = 'Only recruiters can issue consent invitations') {
     super(message, 'ROLE_FORBIDDEN', 403);
     this.name = 'ConsentRoleError';
-  }
-}
-
-export class ConsentContextNotFoundError extends ConsentError {
-  constructor(message = 'Requisition or candidate not found or recruiter not authorized') {
-    super(message, 'RESOURCE_NOT_FOUND', 404);
-    this.name = 'ConsentContextNotFoundError';
   }
 }
 
@@ -111,9 +105,7 @@ export interface ConsentService {
 
   requestCandidateDeletion(email: string, candidateCode?: string): Promise<{ message: string }>;
 
-  confirmCandidateDeletion(
-    token: string,
-  ): Promise<{ status: 'COMPLETED'; candidateId: string; deletionRequestId: string }>;
+  confirmCandidateDeletion(token: string): Promise<CandidateDeletionConfirmResult>;
 
   createDeletionRequest(
     principal: AuthenticatedPrincipal,
@@ -250,18 +242,6 @@ export function createConsentService(options: ConsentServiceOptions): ConsentSer
         throw new InvitationInvalidOrExpiredError();
       }
 
-      // If stored notice text snapshot exists, verify cryptographic integrity against noticeTextHash
-      if (
-        noticeData.noticeText &&
-        !verifyNoticeIntegrity(noticeData.noticeText, noticeData.noticeTextHash)
-      ) {
-        throw new ConsentError(
-          'Consent notice integrity verification failed: text does not match cryptographic hash',
-          'NOTICE_INTEGRITY_COMPROMISED',
-          400,
-        );
-      }
-
       const noticeText =
         noticeData.noticeText ??
         generateConsentNotice({
@@ -270,6 +250,15 @@ export function createConsentService(options: ConsentServiceOptions): ConsentSer
           clientName: noticeData.clientName,
           candidateCode: noticeData.candidateCode,
         }).noticeText;
+
+      // Always verify cryptographic integrity of the resolved notice text against noticeTextHash
+      if (!verifyNoticeIntegrity(noticeText, noticeData.noticeTextHash)) {
+        throw new ConsentError(
+          'Consent notice integrity verification failed: text does not match cryptographic hash',
+          'NOTICE_INTEGRITY_COMPROMISED',
+          400,
+        );
+      }
 
       let isApproved = isPolicyApproved(
         noticeData.policyVersion,
@@ -306,11 +295,17 @@ export function createConsentService(options: ConsentServiceOptions): ConsentSer
         throw new InvitationInvalidOrExpiredError();
       }
 
-      // If stored notice text snapshot exists, verify cryptographic integrity against noticeTextHash
-      if (
-        noticeData.noticeText &&
-        !verifyNoticeIntegrity(noticeData.noticeText, noticeData.noticeTextHash)
-      ) {
+      const noticeText =
+        noticeData.noticeText ??
+        generateConsentNotice({
+          organizationName: noticeData.organizationName,
+          requisitionTitle: noticeData.requisitionTitle,
+          clientName: noticeData.clientName,
+          candidateCode: noticeData.candidateCode,
+        }).noticeText;
+
+      // Always verify cryptographic integrity against noticeTextHash (fail closed when noticeText is null)
+      if (!verifyNoticeIntegrity(noticeText, noticeData.noticeTextHash)) {
         throw new ConsentError(
           'Consent notice integrity verification failed: text does not match cryptographic hash',
           'NOTICE_INTEGRITY_COMPROMISED',

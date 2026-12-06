@@ -64,7 +64,8 @@ export interface CandidateDeletionRequestResult {
 }
 
 export interface CandidateDeletionConfirmResult {
-  status: 'COMPLETED';
+  status: 'COMPLETED' | 'PENDING_RETRY';
   candidateId: string;
   deletionRequestId: string;
+  message?: string | undefined;
 }
