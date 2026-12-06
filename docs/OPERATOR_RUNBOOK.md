@@ -277,16 +277,16 @@ Database schema changes must NEVER run automatically on every API or Worker repl
 
 ---
 
-## 10. Reverse Proxy TLS & HSTS Hardening Recommendation
+## 10. Reverse Proxy TLS & HSTS Hardening
 
-- On OCI, host-managed Caddy (`/etc/caddy/Caddyfile`) currently proxies `talentlens-ai.duckdns.org` to `127.0.0.1:8080` without an explicit `Strict-Transport-Security` header.
-- **Recommended HSTS Addition (After Confirming HTTPS-Only Access):**
+- On OCI, host-managed Caddy (`/etc/caddy/Caddyfile`, pre-change backup preserved at `/etc/caddy/Caddyfile.bak.20261206`) proxies `talentlens-ai.duckdns.org` to `127.0.0.1:8080` with a staged single-host HSTS header (`max-age=300`, without `includeSubDomains` or `preload`):
   ```caddyfile
   talentlens-ai.duckdns.org {
-      header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+      header Strict-Transport-Security "max-age=300"
       reverse_proxy 127.0.0.1:8080
   }
   ```
+- **Staged Progression:** After verifying sustained HTTPS-only operation on `talentlens-ai.duckdns.org`, operators may safely step `max-age` upward (`86400` → `2592000` → `31536000`) while keeping `includeSubDomains` and `preload` omitted unless the complete subdomain scope is explicitly verified.
 - **Preload Warning:** Avoid adding `; preload` (as in `scripts/setup-caddy.sh`) on shared or dynamic DNS domains unless you intentionally commit every subdomain to permanent HTTPS for 2+ years, as browser HSTS preload lists are difficult to reverse.
 
 ---

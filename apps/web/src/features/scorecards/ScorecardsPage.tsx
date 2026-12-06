@@ -175,7 +175,7 @@ export function ScorecardsPage(): React.JSX.Element {
           { label: 'Scorecards' },
         ]}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button variant="ghost" onClick={() => navigate(`/requisitions/${requisitionId}`)}>
               <Icon icon={ArrowLeft} size="sm" />
               Requisition

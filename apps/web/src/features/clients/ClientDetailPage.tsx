@@ -303,7 +303,7 @@ export function ClientDetailPage(): React.JSX.Element {
         title={client.name}
         description="Client organization details, settings, and hiring manager portal access."
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button variant="secondary" size="md" icon={Pencil} onClick={() => setIsEditOpen(true)}>
               Edit name
             </Button>
